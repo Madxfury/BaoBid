@@ -1,0 +1,120 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Contract and TAG crypto tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: tools/requirements.txt
+
+      - name: Install the laptop tools' dependencies
+        run: pip install -r tools/requirements.txt
+
+      - name: TAG Ethereum code (ethcore.c) against eth-account
+        run: python tools/test_ethcore.py
+
+      - name: BaoBidAuction on a local chain
+        run: python -W ignore tools/contract_test.py
+
+      - name: Every tool byte-compiles
+        run: python -m compileall -q tools
+
+  tag-firmware:
+    name: TAG firmware (Dabao)
+    runs-on: ubuntu-latest
+    env:
+      SDK_COMMIT: 6a6bed3abe8493215877bc805a3110195aa05c93
+      XPACK: xpack-riscv-none-elf-gcc-15.2.0-1
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Dabao C SDK, pinned
+        uses: actions/checkout@v7
+        with:
+          repository: armstrongsubero/dabao-sdk
+          ref: ${{ env.SDK_COMMIT }}
+          path: dabao-sdk
+
+      - name: Cache the RISC-V toolchain
+        id: xpack
+        uses: actions/cache@v6
+        with:
+          path: dabao-sdk/${{ env.XPACK }}
+          key: ${{ env.XPACK }}-linux-x64
+
+      - name: RISC-V toolchain (xPack GCC 15.2.0-1)
+        if: steps.xpack.outputs.cache-hit != 'true'
+        working-directory: dabao-sdk
+        run: |
+          curl -sSL -o xpack.tar.gz \
+            "https://github.com/xpack-dev-tools/riscv-none-elf-gcc-xpack/releases/download/v15.2.0-1/${XPACK}-linux-x64.tar.gz"
+          tar xzf xpack.tar.gz && rm xpack.tar.gz
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Build the TAG firmware
+        working-directory: dabao-sdk
+        run: |
+          pip install pure25519
+          ln -s "$GITHUB_WORKSPACE/tag/dabao" examples/baobid_tag
+          bash bao_flash.sh build baobid_tag
+          test -s build/baobid_tag.uf2
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          sha256sum build/baobid_tag.uf2 | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: baobid-tag-dabao
+          path: dabao-sdk/build/baobid_tag.uf2
+
+  esp32-firmware:
+    name: Gateway and XIAO firmware (ESP32)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: arduino/setup-arduino-cli@v2
+
+      - name: Cache the ESP32 core
+        uses: actions/cache@v6
+        with:
+          path: ~/.arduino15
+          key: arduino-esp32-3.3.12
+
+      - name: ESP32 Arduino core 3.3.12
+        run: |
+          arduino-cli config init --overwrite
+          arduino-cli config add board_manager.additional_urls \
+            https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@3.3.12
+
+      - name: Gateway (ESP32-WROOM)
+        run: arduino-cli compile --fqbn esp32:esp32:esp32 gateway/baobid_gateway
+
+      - name: TAG relay (XIAO ESP32-C3)
+        run: arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C3 tag/xiao/tag_xiao
+
+      - name: TAG link test (XIAO ESP32-C3)
+        run: arduino-cli compile --fqbn esp32:esp32:XIAO_ESP32C3 tag/xiao/tag_link_test
