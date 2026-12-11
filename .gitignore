@@ -1,0 +1,20 @@
+# Build output
+build/
+!contracts/build/
+contracts/build/*
+!contracts/build/standard-input.json
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Editors and OS
+.DS_Store
+.vscode/
+.idea/
+
+# Secrets never belong in this repo (wallet keys live in ~/.baobid/)
+*.key
+.env
+deployer.json
