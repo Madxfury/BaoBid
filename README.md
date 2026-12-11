@@ -1,1 +1,164 @@
+<div align="center">
+
 # BaoBid
+
+**A live auction where every bidder holds a hardware wallet in their hand.**
+
+Each bidding paddle, a **TAG**, is built around a [Dabao](https://www.baochip.com/) board (Baochip-1x).
+The chip shows the price on its own screen, signs every bid with a key that never leaves it,
+and at the hammer pays for the lot from its own wallet on Ethereum Sepolia.
+
+[![CI](https://github.com/Madxfury/BaoBid/actions/workflows/ci.yml/badge.svg)](https://github.com/Madxfury/BaoBid/actions/workflows/ci.yml)
+[![Contract on Sepolia](https://img.shields.io/badge/Sepolia-BaoBidAuction-627EEA?logo=ethereum)](https://sepolia.etherscan.io/address/0x202CbE1bD1c40774D0aDddDeBD436EBd257048eb)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
+</div>
+
+---
+
+## The idea
+
+At a paddle auction, the auctioneer has to trust that the person who raised the paddle will pay. BaoBid replaces that trust with signatures:
+
+- **What you see is what you sign.** The TAG's own OLED shows the lot and the exact next bid, in units and in ETH. A bid only exists after a physical press of the BID button, and the chip signs exactly that amount (EIP-712).
+- **The key never leaves the chip.** The Dabao makes its secp256k1 key from its TRNG and signs with its hardware PKE in about 7 ms.
+- **Spending limits live in silicon.** The TAG refuses to sign a bid above its cap, a payment for anything but the price it won, or a transaction with excessive gas.
+- **The hammer is on chain.** The winning signed bid is posted to the `BaoBidAuction` contract, which checks the signature. From then on only the winning TAG's wallet can pay, and only the exact amount.
+- **Paying is one more press.** The winning TAG blinks `>> Press BID to PAY`. One press signs the payment from the TAG's own wallet, and the ETH goes straight to the seller.
+
+No phone, no browser wallet and no pop-ups: the paddle *is* the wallet.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    subgraph TAG1["TAG 1"]
+        D1["Dabao (Baochip-1x)<br/>OLED · BID button · LED<br/>secp256k1 key in RRAM"]
+        X1["XIAO ESP32-C3<br/>Bluetooth LE relay"]
+        D1 <-- "UART 115200" --> X1
+    end
+    subgraph TAG2["TAG 2"]
+        D2["Dabao (Baochip-1x)"]
+        X2["XIAO ESP32-C3"]
+        D2 <-- "UART" --> X2
+    end
+    GW["Gateway<br/>ESP32 · OLED · LEDs · speaker<br/>runs the auction"]
+    L["Auctioneer laptop<br/>auctioneer.py"]
+    C[("BaoBidAuction<br/>Ethereum Sepolia")]
+    X1 <-- "BLE Nordic UART" --> GW
+    X2 <-- "BLE Nordic UART" --> GW
+    GW <-- "USB serial" --> L
+    L -- "closeLot · broadcast TAG-signed payment" --> C
+```
+
+The **gateway** judges bids in the order they arrive and drives both TAG screens in real time. In live runs it took 11 to 89 ms from a bid to the TAG showing YOU LEAD. The **laptop** only relays: it cannot create a bid or a payment, because only the TAGs can sign them.
+
+### One lot, start to finish
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor B as Bidder
+    participant T as TAG (Dabao)
+    participant G as Gateway
+    participant L as Laptop
+    participant C as BaoBidAuction
+
+    L->>G: open 1000 100 60 Vintage film camera
+    G->>T: LOT · LEFT (countdown)
+    B->>T: presses BID
+    T->>T: sign EIP-712 Bid(lot, amount)
+    T->>G: BID lot amount nonce sig
+    G-->>T: ACK (YOU LEAD) · PRICE to the rival
+    Note over G: time is up
+    G->>L: GW CLOSE lot SOLD tag price
+    L->>C: closeLot(lot, amountWei, sig)
+    C->>C: ecrecover → registered TAG?
+    L->>G: PAY lot amount nonce gas fees
+    G->>T: PAY …
+    T-->>B: screen blinks "Press BID to PAY"
+    B->>T: presses BID
+    T->>T: sign EIP-1559 tx pay(lot)
+    T->>G: PAYTX lot nonce sig
+    G->>L: PAYTX …
+    L->>C: broadcast (from the TAG's own wallet)
+    C-->>C: exact amount → seller · Paid event
+    L->>T: PAID lot ok
+```
+
+If the winner does not pay within the contract's pay window (60 s), the laptop offers the lot to the runner-up at **its own** last signed bid (`offerToRunnerUp`), and the runner-up's TAG asks for the payment.
+
+## Proof: it runs on Sepolia
+
+| What | Link |
+| --- | --- |
+| `BaoBidAuction` contract (source verified on Sourcify, exact match) | [`0x202CbE1b…48eb`](https://sepolia.etherscan.io/address/0x202CbE1bD1c40774D0aDddDeBD436EBd257048eb) |
+| TAG 1 wallet, made on the chip | [`0xDa75F8c9…3B3C`](https://sepolia.etherscan.io/address/0xDa75F8c9C17605C481Db954EE722601D24683B3C) |
+| TAG 2 wallet, made on the chip | [`0xAF5feA57…0289`](https://sepolia.etherscan.io/address/0xAF5feA571e53d2C3406d5357A6dA1bc441100289) |
+| Live two-TAG auction, lot 7: hammer posted on chain | [`closeLot`](https://sepolia.etherscan.io/tx/0x8c89e02bf53217de5515e63e6f741282906892b9dfe42d0a3ef3eb23a2b53ca3) |
+| … TAG 2 pays 0.0034 ETH from its own wallet | [`pay(7)`](https://sepolia.etherscan.io/tx/0x519826953ccc4f9265cb6bc861ebccaf488b349fa8acdddeb96eed0047bebe39) |
+
+In that run both TAGs bid by hand for 60 seconds: 24 bids, all accepted in the order they reached the gateway. The hammer reached the chain 5 seconds after the close, and the payment was one press later.
+
+## Threat model
+
+| If an attacker controls… | They can | They cannot |
+| --- | --- | --- |
+| the gateway or the Bluetooth link | show a wrong lot or price on a TAG; drop bids | make a TAG sign an amount its screen did not show, sign without a press, pay more than it won, or pay any address but the contract built into its firmware |
+| the laptop (the contract's operator key) | refuse to settle; delay the hammer; register a different wallet as a TAG | forge a bid or a payment from a real TAG (it holds no TAG key); make a TAG pay more than it signed |
+| a TAG's firmware update | change that TAG's behaviour | move another TAG's money; the contract still accepts only exact, signed amounts |
+
+Known gap: Bluetooth messages from the gateway are not yet authenticated (see Roadmap).
+
+## Repository
+
+| Path | What |
+| --- | --- |
+| [`tag/dabao/`](tag/dabao) | Dabao firmware (C, Dabao SDK): screens, 1 ms interrupt-driven BID button, UDMA UART, auction state |
+| [`tag/dabao/eth/`](tag/dabao/eth) | the wallet: Keccak-256, EIP-712, RLP/EIP-1559, EIP-55 and low-s in portable C; key storage in RRAM; hardware signing |
+| [`tag/xiao/`](tag/xiao) | XIAO ESP32-C3 relay: BLE Nordic UART peripheral, forwards only an allow-list of gateway commands |
+| [`gateway/`](gateway) | gateway firmware (ESP32, Arduino): dual BLE central, auction rules, OLED, LEDs and sound |
+| [`contracts/`](contracts) | `BaoBidAuction.sol`, its deployment record and its exact compiler input |
+| [`tools/`](tools) | auctioneer console, Sepolia settlement, deploy tools, hardware tests and the CI test suites |
+
+Each folder has its own README with the wiring, the line protocol and test results.
+
+## Build and run
+
+```bash
+# laptop tools
+python3 -m venv tools/.venv && tools/.venv/bin/pip install -r tools/requirements.txt
+
+# tests that need no hardware (these also run in CI)
+tools/.venv/bin/python tools/test_ethcore.py      # TAG crypto vs eth-account: 581 checks
+tools/.venv/bin/python tools/contract_test.py     # contract on a local chain: 20 checks
+
+# a live auction with payment: gateway on USB, both TAGs switched on
+tools/.venv/bin/python tools/auctioneer.py demo --seconds 60
+```
+
+Firmware: [`tag/README.md`](tag/README.md) (Dabao SDK + arduino-cli) and [`gateway/README.md`](gateway/README.md). CI builds all four firmware images on every push and publishes the TAG's signed UF2 with its SHA-256.
+
+The TAG build is reproducible: CI, using the pinned SDK and toolchain, produces the same UF2 byte for byte as the local build that was flashed onto both TAGs (SHA-256 `37ea4480…77fc5b4`).
+
+## Hardware
+
+| | Part |
+| --- | --- |
+| TAG (×2) | Dabao (Baochip-1x), XIAO ESP32-C3, SSD1306/SH1106 128×64 OLED, BID push button, LED, slide switch, battery |
+| Gateway | ESP32-WROOM dev board, SH1106 128×64 OLED, green and red LEDs, passive buzzer, slide switch |
+
+## Roadmap
+
+- Authenticate gateway → TAG messages, so the screen itself cannot be spoofed.
+- Run the key and spending limits in an isolated Baochip MMU service, so the auction UI cannot touch the key.
+- Web view for the audience: live lots, bids and Etherscan links.
+
+## Credits
+
+- [Dabao C SDK](https://github.com/armstrongsubero/dabao-sdk) (Apache-2.0): the hardware drivers, PKE signing, RRAM and TRNG that the TAG firmware is built on.
+- Built solo for the Dabao hackathon, December 2026.
+
+## License
+
+[MIT](LICENSE) © 2026 Sanskar Parab
