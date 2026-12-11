@@ -1,0 +1,440 @@
+#!/usr/bin/env python3
+"""BaoBid auctioneer console: runs auctions on the gateway over its USB port.
+
+Needs pyserial. Opening the port restarts the gateway, so start this
+before the auction and keep it running.
+
+  python3 auctioneer.py                  console: type commands, see bids live
+  python3 auctioneer.py selftest         checks the gateway and both TAGs, no presses
+  python3 auctioneer.py demo             one lot; press BID on TAG 1 and TAG 2
+  python3 auctioneer.py demo --seconds 90 --price 500 --step 50 --title "Brass lamp"
+
+demo also settles a SOLD lot on Sepolia (add --no-pay to skip): the winning
+signed bid is posted to BaoBidAuction, the winner's TAG asks for a BID press
+and pays from its own wallet; if it does not pay in time, the runner-up is
+offered the lot at its own last bid. Run it with tools/.venv/bin/python.
+
+Console commands (sent to the gateway as typed):
+  open <price> <step> <seconds> <title>   open the next lot, e.g. open 1000 100 60 Vintage camera
+  close                                    hammer now (sold to the leader)
+  cancel                                   call the lot off
+  idle                                     clear the result from the screens
+  time <seconds>                           set the time left on the open lot
+  status, beep, help
+  quit
+
+Add -v to see every line, TAG heartbeats included. The gateway's USB lines
+are described in gateway/README.md.
+"""
+
+import argparse
+import queue
+import re
+import sys
+import threading
+import time
+
+import serial
+
+
+class Gateway:
+    def __init__(self, port, verbose=False):
+        self.ser = serial.Serial()
+        self.ser.port = port
+        self.ser.baudrate = 115200
+        self.ser.timeout = 0.01
+        self.ser.dtr = False
+        self.ser.rts = False
+        self.ser.open()
+        self.t0 = time.time()
+        self.buf = b""
+        self.lines = []
+        self.verbose = verbose
+        self.show_status_until = 0
+
+    def stamp(self):
+        return f"{time.time() - self.t0:8.3f}"
+
+    def send(self, line, show=True):
+        self.ser.write((line + "\n").encode())
+        if line.strip() == "status":
+            self.show_status_until = time.time() + 1.5
+        if show and self.verbose:
+            print(f"{self.stamp()}  laptop -> gateway  {line}")
+
+    def poll(self):
+        self.buf += self.ser.read(4096)
+        new = []
+        while b"\n" in self.buf:
+            raw, self.buf = self.buf.split(b"\n", 1)
+            text = raw.decode(errors="replace").strip()
+            if not text:
+                continue
+            self.lines.append((time.time(), text))
+            new.append(text)
+            if self.verbose:
+                if not re.match(r"^\d< HB ", text) or self.verbose > 1:
+                    print(f"{self.stamp()}  {text}")
+            else:
+                nice = describe(text, time.time() < self.show_status_until)
+                if nice:
+                    print(f"{time.strftime('%H:%M:%S')}  {nice}")
+        return new
+
+    def wait_for(self, pattern, timeout=4.0):
+        end = time.time() + timeout
+        rx = re.compile(pattern)
+        while time.time() < end:
+            for text in self.poll():
+                m = rx.search(text)
+                if m:
+                    return m
+        return None
+
+    def wait_ready(self, timeout=30):
+        """Wait until both TAGs are ready; returns the set of ready TAG numbers."""
+        ready = set()
+        for _, text in self.lines:
+            m = re.match(r"^GW TAG (\d) (\w+)$", text)
+            if m:
+                (ready.add if m.group(2) == "ready" else ready.discard)(int(m.group(1)))
+        end = time.time() + timeout
+        while time.time() < end and len(ready) < 2:
+            for text in self.poll():
+                m = re.match(r"^GW TAG (\d) (\w+)$", text)
+                if m:
+                    (ready.add if m.group(2) == "ready" else ready.discard)(int(m.group(1)))
+        return ready
+
+
+def describe(text, show_status=False):
+    """A line for the auctioneer, or None to keep it quiet."""
+    m = re.match(r"^GW READY baobid-gateway (\S+)", text)
+    if m:
+        return f"Gateway started (firmware {m.group(1)}). Waiting for the TAGs ..."
+    m = re.match(r"^GW TAG (\d) (searching|linking|linked|ready|off)$", text)
+    if m:
+        words = {"searching": "searching over Bluetooth", "linking": "connecting", "linked": "connected",
+                 "ready": "READY", "off": "switched OFF"}
+        return f"TAG {m.group(1)}: {words[m.group(2)]}"
+    m = re.match(r"^GW LOT (\d+) open price=(\d+) step=(\d+) secs=(\d+) title=(.*)$", text)
+    if m:
+        lot, price, step, secs, title = m.groups()
+        return f"Lot {lot} OPEN: {title}. Starts at {price}, step {step}, {int(secs) // 60}:{int(secs) % 60:02d}"
+    m = re.match(r"^GW BID (\d+) (\d) (\d+) (ACK|NAK)(?: (\w+))?(?: (\d+))?$", text)
+    if m:
+        lot, tag, amount, verdict, why, price = m.groups()
+        if verdict == "ACK":
+            return f"TAG {tag} bids {amount}: accepted, TAG {tag} leads" + (" (repeat)" if why == "repeat" else "")
+        if why == "stale":
+            return f"TAG {tag} bid {amount}: too late, the price is already {price}"
+        if why == "leading":
+            return f"TAG {tag} bid {amount} while leading: refused"
+        return f"TAG {tag} bid {amount}: refused, lot {lot} is closed"
+    m = re.match(r"^GW LEFT (\d+) (\d+)$", text)
+    if m:
+        s = int(m.group(2))
+        return f"    {s // 60}:{s % 60:02d} left"
+    m = re.match(r"^GW CLOSE (\d+) SOLD (\d) (\d+)$", text)
+    if m:
+        return f"*** Lot {m.group(1)} SOLD to TAG {m.group(2)} for {m.group(3)} ***"
+    m = re.match(r"^GW CLOSE (\d+) UNSOLD (\d+)$", text)
+    if m:
+        return f"Lot {m.group(1)} closed UNSOLD (no bids)"
+    m = re.match(r"^GW (CANCEL|IDLE) (\d+)$", text)
+    if m:
+        return f"Lot {m.group(2)} called off" if m.group(1) == "CANCEL" else "Screens cleared, waiting for the next lot"
+    m = re.match(r"^GW LINK (\d) down$", text)
+    if m:
+        return f"TAG {m.group(1)}: Bluetooth link lost, reconnecting ..."
+    m = re.match(r"^GW RESYNC (\d)", text)
+    if m:
+        return f"TAG {m.group(1)}: screen was out of step, sent it the lot again"
+    m = re.match(r"^GW OLED (on|off)$", text)
+    if m:
+        return f"Gateway slide switch {m.group(1).upper()} (screen and speaker)"
+    if text.startswith("GW ERR ") or text.startswith("GW WRONG ") or text.startswith("GW HELP ") or text.startswith("GW NOTE "):
+        return text[3:]
+    if show_status and (text.startswith("GW TAG ") or text.startswith("GW LOT ") or text.startswith("GW STATUS ")):
+        return text[3:]
+    return None
+
+
+# ---------------------------------------------------------------- console
+
+def console(gw):
+    print(__doc__.split("Console commands")[1].split("Add -v")[0].strip("\n :"))
+    print()
+    typed = queue.Queue()
+
+    def reader():
+        for line in sys.stdin:
+            typed.put(line.strip())
+        typed.put("quit")
+
+    threading.Thread(target=reader, daemon=True).start()
+    while True:
+        gw.poll()
+        try:
+            line = typed.get_nowait()
+        except queue.Empty:
+            continue
+        if line in ("quit", "exit"):
+            return 0
+        if line:
+            gw.send(line)
+
+
+# ---------------------------------------------------------------- selftest
+
+def selftest(gw):
+    results = []
+
+    def check(name, ok):
+        results.append((name, ok))
+        print(f"{'PASS' if ok else 'FAIL'}  {name}")
+        return ok
+
+    def hb(n, timeout=5.0, **want):
+        """Wait for a heartbeat of TAG n whose fields pass the checks in `want`."""
+        end = time.time() + timeout
+        while time.time() < end:
+            for text in gw.poll():
+                if not text.startswith(f"{n}< HB "):
+                    continue
+                f = dict(kv.split("=", 1) for kv in text.split()[3:] if "=" in kv)
+                if all(test(f.get(k, "")) for k, test in want.items()):
+                    return True
+        return False
+
+    check("gateway starts", gw.wait_for(r"^GW READY baobid-gateway", 8) is not None)
+    ready = gw.wait_ready(30)
+    for n in (1, 2):
+        check(f"TAG {n} ready", n in ready)
+    if len(ready) < 2:
+        print("\nSELFTEST FAIL (switch both TAGs ON)")
+        return 1
+    bids_before = sum(1 for _, t in gw.lines if re.match(r"^\d< BID ", t))
+
+    gw.send("open 1000 100 30 Selftest lot with a fairly long title")
+    m = gw.wait_for(r"^GW LOT (\d+) open price=1000 step=100 secs=30 ", 2)
+    check("open -> GW LOT", m is not None)
+    lot = m.group(1) if m else "0"
+    got = set()
+    end = time.time() + 3
+    while time.time() < end and len(got) < 2:
+        for text in gw.poll():
+            mm = re.match(rf"^(\d)< ST open lot={lot} price=1000 lead=0$", text)
+            if mm:
+                got.add(int(mm.group(1)))
+    check("both TAG screens show the lot", got == {1, 2})
+    for n in (1, 2):
+        check(f"TAG {n} counts down from 30",
+              hb(n, st=lambda v: v == "open", lot=lambda v: v == lot, left=lambda v: v.isdigit() and 24 <= int(v) <= 30))
+
+    gw.send("time 12")
+    check("time 12 -> GW LEFT", gw.wait_for(rf"^GW LEFT {lot} 12$", 2) is not None)
+    for n in (1, 2):
+        check(f"TAG {n} countdown follows (12 s)", hb(n, left=lambda v: v.isdigit() and 8 <= int(v) <= 12))
+
+    gw.send("1 IDLE")    # knock TAG 1 out of step on purpose
+    check("TAG 1 out of step is noticed and synced", gw.wait_for(r"^GW RESYNC 1 ", 8) is not None)
+    check("TAG 1 shows the lot again", gw.wait_for(rf"^1< ST open lot={lot} ", 3) is not None)
+
+    gw.send("close")
+    check("close with no bids -> UNSOLD", gw.wait_for(rf"^GW CLOSE {lot} UNSOLD 1000$", 2) is not None)
+    got = set()
+    end = time.time() + 3
+    while time.time() < end and len(got) < 2:
+        for text in gw.poll():
+            mm = re.match(r"^(\d)< ST idle ", text)
+            if mm:
+                got.add(int(mm.group(1)))
+    check("both TAGs back to WAITING", got == {1, 2})
+
+    gw.send("open 50 5 20 Second lot")
+    m = gw.wait_for(r"^GW LOT (\d+) open ", 2)
+    check("lot numbers count up", m is not None and int(m.group(1)) == int(lot) + 1)
+    gw.send("open 60 5 20 Third lot")
+    check("a second open while one is open is refused", gw.wait_for(r"^GW ERR lot \d+ is still open", 2) is not None)
+    gw.send("cancel")
+    check("cancel -> GW CANCEL", gw.wait_for(r"^GW CANCEL \d+$", 2) is not None)
+    check("TAGs back to WAITING after cancel", gw.wait_for(r"^\d< ST idle ", 3) is not None)
+
+    gw.send("open 7 0 30 zero step")
+    check("bad open is refused", gw.wait_for(r"^GW ERR usage: open", 2) is not None)
+    gw.send("close")
+    check("close with no lot is refused", gw.wait_for(r"^GW ERR no lot open$", 2) is not None)
+
+    gw.poll()
+    bids_after = sum(1 for _, t in gw.lines if re.match(r"^\d< BID ", t))
+    check("no BID without a button press", bids_after == bids_before)
+    gw.send("status")
+    gw.wait_for(r"^GW STATUS ", 2)
+
+    failed = [n for n, ok in results if not ok]
+    print()
+    print("SELFTEST " + ("PASS" if not failed else f"FAIL ({len(failed)} of {len(results)})"))
+    return 0 if not failed else 1
+
+
+# ---------------------------------------------------------------- demo
+
+def settle(gw, lot, start, title):
+    """Hammer on chain and payment from the winning TAG, through the gateway."""
+    from settle import Settler, UNIT_WEI
+    lot = int(lot)
+
+    def say(msg):
+        print(f"{time.strftime('%H:%M:%S')}  {msg}")
+
+    def lines_since(i):
+        return [t for _, t in gw.lines[i:]]
+
+    m = None
+    for t in lines_since(start):
+        m = re.match(rf"^GW CLOSE {lot} SOLD (\d) (\d+)$", t) or m
+    if not m:
+        say("Lot not sold: nothing to pay.")
+        return 1
+    winner, price = int(m.group(1)), int(m.group(2))
+
+    def bid_sig(n, amount):
+        for t in reversed(lines_since(start)):
+            b = re.match(rf"^{n}< BID {lot} {amount} \d+ ([0-9a-f]{{128}})$", t)
+            if b:
+                return b.group(1)
+        return None
+
+    wallets = {}
+    for n in (1, 2):
+        gw.send(f"{n} ADDR", show=False)
+        a = gw.wait_for(rf"^{n}< ADDR (0x[0-9a-fA-F]{{40}})", 4)
+        if a:
+            wallets[n] = a.group(1)
+    if winner not in wallets:
+        say(f"TAG {winner} did not tell its wallet address; cannot settle.")
+        return 1
+
+    # the runner-up: the other TAG's highest accepted bid
+    runner = None
+    for t in lines_since(start):
+        r = re.match(rf"^GW BID {lot} (\d) (\d+) ACK$", t)
+        if r and int(r.group(1)) != winner and (runner is None or int(r.group(2)) > runner[1]):
+            runner = (int(r.group(1)), int(r.group(2)))
+
+    st = Settler(log=say)
+    window = st.pay_window()
+    gw.send("paynote recording on chain", show=False)
+    sig = bid_sig(winner, price)
+    if not sig:
+        say("No signed bid for the winning amount; cannot settle.")
+        return 1
+    st.hammer(lot, price, sig, wallets[winner], title)
+
+    def attempt(n, amount, seconds):
+        wallet = wallets[n]
+        nonce, gas, fee, tip = st.pay_request(lot, amount, wallet)
+        pay_line = f"{n} PAY {lot} {amount} {nonce} {gas} {fee} {tip}"
+        gw.send(pay_line, show=False)
+        gw.send(f"paynote TAG {n}: press BID to pay", show=False)
+        say(f"TAG {n}: press BID to pay {amount / 1e6} ETH ({seconds} s)")
+        end, last_resend = time.time() + seconds, time.time()
+        while time.time() < end:
+            for t in gw.poll():
+                p = re.match(rf"^{n}< PAYTX {lot} {nonce} ([0-9a-f]{{128}})$", t)
+                if p:
+                    gw.send("paynote paying on Sepolia...", show=False)
+                    ok, url = st.broadcast(lot, amount, nonce, gas, fee, tip, p.group(1), wallet)
+                    gw.send(f"{n} PAID {lot} {'ok' if ok else 'fail'}", show=False)
+                    gw.send(f"paynote {'PAID ' + str(amount / 1e6) + ' ETH' if ok else 'payment failed'}", show=False)
+                    say(("PAID" if ok else "PAYMENT FAILED") + f": TAG {n}, {amount / 1e6} ETH  {url}")
+                    return ok
+                # the TAG lost the request (a resync re-sends the lot): ask again
+                if re.match(rf"^{n}< HB .* st=won .*pay=0", t) and time.time() - last_resend > 3:
+                    gw.send(pay_line, show=False)
+                    last_resend = time.time()
+        return False
+
+    if attempt(winner, price, window - 10):
+        return 0
+    say(f"TAG {winner} did not pay in time.")
+    if not runner or runner[0] not in wallets or not bid_sig(*runner):
+        gw.send("paynote not paid", show=False)
+        say("No runner-up bid to offer the lot to.")
+        return 1
+    n2, amount2 = runner
+    gw.send(f"paynote offering to TAG {n2}", show=False)
+    st.offer_runner_up(lot, amount2, bid_sig(n2, amount2), wallets[n2])
+    gw.send(f"award {n2} {amount2}", show=False)
+    time.sleep(1)
+    if attempt(n2, amount2, window - 10):
+        return 0
+    gw.send("paynote not paid", show=False)
+    say(f"TAG {n2} did not pay either.")
+    return 1
+
+
+def demo(gw, seconds, price, step, title, pay=True):
+    gw.wait_for(r"^GW READY baobid-gateway", 8)
+    ready = gw.wait_ready(30)
+    if len(ready) < 2:
+        print(f"Only TAG {sorted(ready)} ready; going ahead anyway.")
+    start = len(gw.lines)
+    gw.send(f"open {price} {step} {seconds} {title}")
+    m = gw.wait_for(r"^GW LOT (\d+) open ", 3)
+    if not m:
+        print("The gateway did not open the lot.")
+        return 1
+    lot = m.group(1)
+    print(f"Press BID on TAG 1 and TAG 2. The lot closes in {seconds} s.")
+    m = gw.wait_for(rf"^GW CLOSE {lot} .*$", seconds + 15)
+    time.sleep(0.5)
+    gw.poll()
+
+    lines = gw.lines[start:]
+    print()
+    for n in (1, 2):
+        presses = sum(1 for _, t in lines if t.startswith(f"{n}< BTN "))
+        bids = [(at, t) for at, t in lines if t.startswith(f"{n}< BID ")]
+        acks = sum(1 for _, t in lines if re.match(rf"^GW BID {lot} {n} \d+ ACK$", t))
+        late = sum(1 for _, t in lines if re.match(rf"^GW BID {lot} {n} \d+ NAK stale", t))
+        other = sum(1 for _, t in lines if re.match(rf"^GW BID {lot} {n} \d+ NAK (?!stale)", t))
+        trips = []
+        for at, t in bids:
+            amount = t.split()[3]       # "1< BID <lot> <amount> <nonce>"
+            for at2, t2 in lines:
+                if at2 >= at and re.match(rf"^{n}< ST open lot={lot} price={amount} lead=1$", t2):
+                    trips.append((at2 - at) * 1000)
+                    break
+        rt = f"; bid -> TAG screen says YOU LEAD in {min(trips):.0f}-{max(trips):.0f} ms" if trips else ""
+        print(f"TAG {n}: {presses} presses, {len(bids)} bids, {acks} accepted, {late} too late, {other} other refusals{rt}")
+    if m:
+        print(describe(m.group(0)))
+    if pay and m and " SOLD " in m.group(0):
+        print()
+        return settle(gw, lot, start, title)
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("mode", nargs="?", default="console", choices=["console", "selftest", "demo"])
+    ap.add_argument("--port", default="/dev/cu.usbserial-10")
+    ap.add_argument("--seconds", type=int, default=60)
+    ap.add_argument("--price", type=int, default=1000)
+    ap.add_argument("--step", type=int, default=100)
+    ap.add_argument("--title", default="Vintage film camera")
+    ap.add_argument("--no-pay", action="store_true", help="demo: skip the Sepolia payment")
+    ap.add_argument("-v", "--verbose", action="count", default=0)
+    args = ap.parse_args()
+    gw = Gateway(args.port, args.verbose)
+    if args.mode == "selftest":
+        sys.exit(selftest(gw))
+    if args.mode == "demo":
+        sys.exit(demo(gw, args.seconds, args.price, args.step, args.title, not args.no_pay))
+    sys.exit(console(gw))
+
+
+if __name__ == "__main__":
+    main()
