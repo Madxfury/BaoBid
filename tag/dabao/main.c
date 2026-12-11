@@ -1,0 +1,1089 @@
+/*
+ * BaoBid TAG firmware, Dabao side.
+ *
+ * Step 4: the TAG's own Ethereum wallet (eth/wallet.c, eth/ethcore.c). Each BID
+ * is signed by the Dabao (EIP-712, Sepolia, BaoBidAuction) for exactly
+ * the amount on the screen, and never above the spend cap.
+ *
+ * Step 2: auction screens and messages. The Dabao owns the BID button,
+ * the LED and the OLED, and is the only part of the TAG that decides
+ * what a bid is: the XIAO and the gateway can tell it about a lot, but a
+ * BID line only ever leaves the Dabao after a physical button press,
+ * for exactly the price + step shown on the screen.
+ *
+ * Wiring (see bid3-dabao/paddle-wiring.png):
+ *   LED     PB1  -> 330R -> LED -> GND
+ *   BUTTON  PB4  -> button -> GND          internal pull-up
+ *   OLED    PB11 SCL, PB12 SDA             SSD1306/SH1106 128x64, I2C0, 0x3C/0x3D
+ *   UART2   PB14 TX -> 1k -> XIAO D7       115200 8N1
+ *           PB13 RX <- 1k <- XIAO D6
+ *
+ * Receive goes through the UDMA engine into a ring buffer, because the
+ * SDK's polled uart_getc() repeats the first byte (see step 1).
+ *
+ * Lines (each ends with \n; full table in tag/README.md):
+ *   in   NAME <text>                       name to show, e.g. "TAG 1"
+ *   in   LOT <lot> <price> <step> <title>  a lot opens
+ *   in   PRICE <lot> <price> <lead>        new price; lead 1 = this TAG leads
+ *   in   ACK <lot> <amount>                our bid was accepted, we lead
+ *   in   NAK <lot> <reason> [<price>]      our bid was refused; price = highest bid now
+ *   in   LEFT <lot> <seconds>              time left on the lot (countdown)
+ *   in   CLOSE <lot> WON|LOST <price>      the lot is over
+ *   in   IDLE                              no lot open
+ *   in   PING                              answered with PONG
+ *   in   T <anything>                      link test, echoed as "E T ..."
+ *   in   ADDR                              answered with the ADDR line
+ *   in   PAY <lot> <amount> <nonce> <gas> <maxFeeWei> <tipWei>
+ *                                          the lot this TAG WON can now be paid: the screen
+ *                                          asks for a BID press, which signs the payment
+ *   in   PAID <lot> ok|fail                the payment landed on Sepolia, or failed
+ *   out  PAYTX <lot> <nonce> <sig>         after the BID press: sig (128 hex, low s) over the
+ *                                          EIP-1559 Sepolia transaction from this TAG's wallet
+ *                                          to BaoBidAuction, value = amount * 1e12 wei,
+ *                                          data = pay(lot), with the nonce, gas and fees of PAY
+ *   out  BOOT baobid-tag 9
+ *   out  ADDR <0x address> new=<0/1> sign=<ms> cap=<units>   at boot and on ADDR
+ *   out  BID <lot> <amount> <nonce> <sig>  only after a BID press; sig = 128 hex
+ *                                          (r || s, low s) over the EIP-712 digest of
+ *                                          Bid(lotId, amountWei = amount * 1e12)
+ *   out  HB <s> st=<state> lot=<lot> price=<n> lead=<0/1> left=<s> btn=<n> bad=<n> i2c=<kHz> loop=<ms> tick=<n>
+ *   out  ST <state> lot=<lot> price=<n> lead=<0/1>   whenever what the screen shows changes
+ *   out  BTN <n> st=<state> lead=<0/1> lag=<ms>       every press: state when pressed, ms from press to handling
+ *   out  RUN <ms> c=<0/1> h=<0/1>                    button diagnostics: each time the pin was low,
+ *                                                    for how long, whether it counted as a press, and
+ *                                                    whether the button was still "held" when it began
+ *
+ * The BID button is read by a 1 ms timer interrupt, not the main loop, so
+ * a press is never missed while the OLED is being redrawn. A press counts
+ * as soon as the pin reads low twice in a row (2 ms). Release uses an
+ * integrator: each high sample counts down, each low sample counts back
+ * up, and the button is released at zero (30 ms net high). Stray low
+ * samples during release therefore only delay it by 1 ms each instead of
+ * restarting it.
+ *   out  BTN <n>, PONG, ERR <what>
+ *
+ * The Dabao boot1 console shares these pins, so no line we send may ever
+ * equal a boot1 command (lockdown, self_destruct, paranoid, ...). Every
+ * line here is a short tag followed by a space, or PONG.
+ *
+ * Build:  ln -sfn "$PWD/tag/dabao" "$DABAO_SDK/examples/baobid_tag"
+ *         cd "$DABAO_SDK" && ./bao_flash.sh build baobid_tag
+ *
+ * The OLED driver grew out of the TAG's first hardware test (paddle_test);
+ * the glyphs are the classic 5x7 ASCII font.
+ */
+
+#include "bao.h"
+#include "hardware/i2c.h"
+#include "hardware/regs/addressmap.h"
+#include "hardware/regs/udma.h"
+#include "hardware/irq.h"
+#include "hardware/timer.h"
+/* bao_flash.sh compiles one .c file per example, so the wallet code is
+ * pulled in here. */
+#include "eth/ethcore.h"
+#include "eth/wallet.h"
+#include "eth/ethcore.c"
+#include "eth/wallet.c"
+
+#define FW_VERSION "9"
+
+#define LED_PORT   GPIO_PORT_B
+#define LED_PIN    1
+#define BTN_PORT   GPIO_PORT_B
+#define BTN_PIN    4
+#define I2C_BUS    0
+#define LINK_UART  2
+#define LINK_BAUD  115200u
+
+#define BID_TIMEOUT_MS   5000u   /* no ACK/NAK/PRICE by then: give up */
+#define LINK_LOST_MS     5000u   /* nothing from the XIAO for this long */
+#define NOTICE_MS        2500u   /* how long a one-line notice stays */
+#define BTN_TICK_MS      1u      /* button sampled by Timer0 this often */
+#define PRESS_TICKS      2u      /* low this many samples in a row = a press */
+#define RELEASE_TICKS    30u     /* high this many samples in a row = released */
+#define PRESS_FLASH_MS   150u    /* LED stays on this long after each press */
+#define DRAW_GAP_MS      30u     /* at most one OLED redraw per this long */
+#define MAX_PRICE        1000000000u
+#define MAX_LEFT_S       86400u  /* longest countdown accepted: one day */
+#define SPEND_CAP        50000u  /* never sign a bid above this: 50000 units = 0.05 ETH */
+#define PAY_MAX_GAS      400000u                  /* gas limit a payment may ask for */
+#define PAY_MAX_FEE      200000000000ULL          /* 200 gwei per gas, at most */
+#define PAY_MAX_GAS_COST 4000000000000000ULL      /* gas x fee: at most 0.004 ETH on top of the price */
+
+/* ================= UART2 receive through UDMA ================= */
+
+#define RX_RING_SIZE 4096u
+
+static uint8_t rx_ring[RX_RING_SIZE] __attribute__((section(".dma_buffers"), aligned(4)));
+static uint32_t rx_tail;
+
+static inline volatile uint32_t *link_reg(uint32_t offset)
+{
+    return (volatile uint32_t *)(UDMA_UART2_BASE + offset);
+}
+
+/* SETUP: [2:1]=3 (8 bits), bit 8 TX on, bit 9 RX on, bit 4 (poll mode) off
+ * so received bytes go to the RX DMA channel. */
+#define LINK_SETUP_DMA_8N1  0x0306u
+
+static void link_rx_start(void)
+{
+    uint32_t div = (uart_get_perclk() + LINK_BAUD / 2u) / LINK_BAUD;
+
+    *link_reg(UDMA_RX_CFG_OFFSET) = UDMA_CFG_CLR;
+    memory_fence();
+    for (uint32_t i = 0; i < RX_RING_SIZE; i++) rx_ring[i] = 0;
+    rx_tail = 0;
+
+    *link_reg(UDMA_UART_SETUP_OFFSET) = LINK_SETUP_DMA_8N1 | (div << 16);
+    memory_fence();
+    *link_reg(UDMA_RX_SADDR_OFFSET) = (uint32_t)(uintptr_t)rx_ring;
+    *link_reg(UDMA_RX_SIZE_OFFSET)  = RX_RING_SIZE;
+    *link_reg(UDMA_RX_CFG_OFFSET)   = UDMA_CFG_EN | UDMA_CFG_CONTINUOUS | UDMA_CFG_SIZE_8;
+    memory_fence();
+}
+
+/* Next index the UDMA writes: RX_SIZE reads back the bytes left in this
+ * pass (0 or the full size at the instant of a wrap both mean index 0). */
+static uint32_t link_rx_head(void)
+{
+    uint32_t left = *link_reg(UDMA_RX_SIZE_OFFSET);
+    if (left == 0u || left > RX_RING_SIZE) return 0u;
+    return (RX_RING_SIZE - left) % RX_RING_SIZE;
+}
+
+static uint32_t link_read(uint8_t *dst, uint32_t max)
+{
+    uint32_t head = link_rx_head();
+    uint32_t n = 0;
+    memory_fence();
+    while (rx_tail != head && n < max) {
+        dst[n++] = rx_ring[rx_tail];
+        rx_tail = (rx_tail + 1u) % RX_RING_SIZE;
+    }
+    return n;
+}
+
+static void link_send(const char *s)
+{
+    uint32_t n = 0;
+    while (s[n]) n++;
+    uart_write(LINK_UART, (const uint8_t *)s, n);
+}
+
+/* ===================== OLED (from paddle_test) ===================== */
+
+static const uint8_t font5x7[95][5] = {
+    {0x00,0x00,0x00,0x00,0x00},{0x00,0x00,0x5F,0x00,0x00},{0x00,0x07,0x00,0x07,0x00},{0x14,0x7F,0x14,0x7F,0x14},
+    {0x24,0x2A,0x7F,0x2A,0x12},{0x23,0x13,0x08,0x64,0x62},{0x36,0x49,0x55,0x22,0x50},{0x00,0x05,0x03,0x00,0x00},
+    {0x00,0x1C,0x22,0x41,0x00},{0x00,0x41,0x22,0x1C,0x00},{0x08,0x2A,0x1C,0x2A,0x08},{0x08,0x08,0x3E,0x08,0x08},
+    {0x00,0x50,0x30,0x00,0x00},{0x08,0x08,0x08,0x08,0x08},{0x00,0x60,0x60,0x00,0x00},{0x20,0x10,0x08,0x04,0x02},
+    {0x3E,0x51,0x49,0x45,0x3E},{0x00,0x42,0x7F,0x40,0x00},{0x42,0x61,0x51,0x49,0x46},{0x21,0x41,0x45,0x4B,0x31},
+    {0x18,0x14,0x12,0x7F,0x10},{0x27,0x45,0x45,0x45,0x39},{0x3C,0x4A,0x49,0x49,0x30},{0x01,0x71,0x09,0x05,0x03},
+    {0x36,0x49,0x49,0x49,0x36},{0x06,0x49,0x49,0x29,0x1E},{0x00,0x36,0x36,0x00,0x00},{0x00,0x56,0x36,0x00,0x00},
+    {0x08,0x14,0x22,0x41,0x00},{0x14,0x14,0x14,0x14,0x14},{0x00,0x41,0x22,0x14,0x08},{0x02,0x01,0x51,0x09,0x06},
+    {0x32,0x49,0x79,0x41,0x3E},{0x7E,0x11,0x11,0x11,0x7E},{0x7F,0x49,0x49,0x49,0x36},{0x3E,0x41,0x41,0x41,0x22},
+    {0x7F,0x41,0x41,0x22,0x1C},{0x7F,0x49,0x49,0x49,0x41},{0x7F,0x09,0x09,0x09,0x01},{0x3E,0x41,0x49,0x49,0x7A},
+    {0x7F,0x08,0x08,0x08,0x7F},{0x00,0x41,0x7F,0x41,0x00},{0x20,0x40,0x41,0x3F,0x01},{0x7F,0x08,0x14,0x22,0x41},
+    {0x7F,0x40,0x40,0x40,0x40},{0x7F,0x02,0x0C,0x02,0x7F},{0x7F,0x04,0x08,0x10,0x7F},{0x3E,0x41,0x41,0x41,0x3E},
+    {0x7F,0x09,0x09,0x09,0x06},{0x3E,0x41,0x51,0x21,0x5E},{0x7F,0x09,0x19,0x29,0x46},{0x46,0x49,0x49,0x49,0x31},
+    {0x01,0x01,0x7F,0x01,0x01},{0x3F,0x40,0x40,0x40,0x3F},{0x1F,0x20,0x40,0x20,0x1F},{0x3F,0x40,0x38,0x40,0x3F},
+    {0x63,0x14,0x08,0x14,0x63},{0x07,0x08,0x70,0x08,0x07},{0x61,0x51,0x49,0x45,0x43},{0x00,0x7F,0x41,0x41,0x00},
+    {0x02,0x04,0x08,0x10,0x20},{0x00,0x41,0x41,0x7F,0x00},{0x04,0x02,0x01,0x02,0x04},{0x40,0x40,0x40,0x40,0x40},
+    {0x00,0x01,0x02,0x04,0x00},{0x20,0x54,0x54,0x54,0x78},{0x7F,0x48,0x44,0x44,0x38},{0x38,0x44,0x44,0x44,0x20},
+    {0x38,0x44,0x44,0x48,0x7F},{0x38,0x54,0x54,0x54,0x18},{0x08,0x7E,0x09,0x01,0x02},{0x0C,0x52,0x52,0x52,0x3E},
+    {0x7F,0x08,0x04,0x04,0x78},{0x00,0x44,0x7D,0x40,0x00},{0x20,0x40,0x44,0x3D,0x00},{0x7F,0x10,0x28,0x44,0x00},
+    {0x00,0x41,0x7F,0x40,0x00},{0x7C,0x04,0x18,0x04,0x78},{0x7C,0x08,0x04,0x04,0x78},{0x38,0x44,0x44,0x44,0x38},
+    {0x7C,0x14,0x14,0x14,0x08},{0x08,0x14,0x14,0x18,0x7C},{0x7C,0x08,0x04,0x04,0x08},{0x48,0x54,0x54,0x54,0x20},
+    {0x04,0x3F,0x44,0x40,0x20},{0x3C,0x40,0x40,0x20,0x7C},{0x1C,0x20,0x40,0x20,0x1C},{0x3C,0x40,0x30,0x40,0x3C},
+    {0x44,0x28,0x10,0x28,0x44},{0x0C,0x50,0x50,0x50,0x3C},{0x44,0x64,0x54,0x4C,0x44},{0x00,0x08,0x36,0x41,0x00},
+    {0x00,0x00,0x7F,0x00,0x00},{0x00,0x41,0x36,0x08,0x00},{0x08,0x04,0x08,0x10,0x08},
+};
+
+static uint8_t oled_addr = 0;
+static uint32_t i2c_khz = 0;
+static uint8_t fb[8][128];
+static uint8_t fb_sent[8][128];        /* what the panel shows now */
+static bool    fb_sent_valid = false;
+
+static int oled_cmds(const uint8_t *cmds, uint32_t n)
+{
+    uint8_t buf[32];
+    buf[0] = 0x00;
+    for (uint32_t i = 0; i < n; i++) buf[i + 1] = cmds[i];
+    return i2c_write_blocking(I2C_BUS, oled_addr, buf, n + 1);
+}
+
+static bool oled_probe(uint8_t addr)
+{
+    uint8_t off[2] = {0x00, 0xAE};
+    return i2c_write_blocking(I2C_BUS, addr, off, 2) == I2C_OK;
+}
+
+static void oled_find(void)
+{
+    oled_addr = 0;
+    if (oled_probe(0x3C)) oled_addr = 0x3C;
+    else if (oled_probe(0x3D)) oled_addr = 0x3D;
+}
+
+/* Try 400 kHz I2C first (a full redraw takes ~25 ms instead of ~95 ms);
+ * fall back to 100 kHz if the screen does not answer at that speed. */
+static void oled_init(void)
+{
+    i2c_init(I2C_BUS, 400000);
+    i2c_khz = 400;
+    oled_find();
+    if (!oled_addr) {
+        i2c_init(I2C_BUS, 100000);
+        i2c_khz = 100;
+        oled_find();
+    }
+    if (!oled_addr) return;
+    static const uint8_t init[] = {
+        0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0x8D, 0x14,
+        0x20, 0x02, 0xA1, 0xC8, 0xDA, 0x12, 0x81, 0xCF, 0xD9, 0xF1,
+        0xDB, 0x40, 0xA4, 0xA6, 0xAF,
+    };
+    oled_cmds(init, sizeof(init));
+}
+
+/* Send only the 8-pixel rows (pages) that changed since the last flush. */
+static void oled_flush(void)
+{
+    if (!oled_addr) return;
+    uint8_t buf[129];
+    buf[0] = 0x40;
+    for (int page = 0; page < 8; page++) {
+        bool same = fb_sent_valid;
+        for (int c = 0; same && c < 128; c++)
+            if (fb[page][c] != fb_sent[page][c]) same = false;
+        if (same) continue;
+        uint8_t pos[3] = {(uint8_t)(0xB0 | page), 0x00, 0x10};
+        oled_cmds(pos, 3);
+        for (int c = 0; c < 128; c++) {
+            buf[c + 1] = fb[page][c];
+            fb_sent[page][c] = fb[page][c];
+        }
+        i2c_write_blocking(I2C_BUS, oled_addr, buf, sizeof(buf));
+    }
+    fb_sent_valid = true;
+}
+
+static void fb_clear(void)
+{
+    for (int p = 0; p < 8; p++)
+        for (int c = 0; c < 128; c++) fb[p][c] = 0;
+}
+
+static uint32_t str_len(const char *s)
+{
+    uint32_t n = 0;
+    while (s[n]) n++;
+    return n;
+}
+
+/* Small text: 21 characters on one of 8 rows, starting at pixel col. */
+static void fb_text_at(int row, int col, const char *s)
+{
+    for (; *s && col + 6 <= 128; s++) {
+        char ch = *s;
+        if (ch < 32 || ch > 126) ch = '?';
+        for (int i = 0; i < 5; i++) fb[row][col + i] = font5x7[ch - 32][i];
+        fb[row][col + 5] = 0;
+        col += 6;
+    }
+}
+
+static void fb_text(int row, const char *s) { fb_text_at(row, 0, s); }
+
+static void fb_text_right(int row, const char *s)
+{
+    int w = (int)str_len(s) * 6;
+    fb_text_at(row, w >= 128 ? 0 : 128 - w, s);
+}
+
+/* Big text: double size, 10 characters, uses rows row and row+1. */
+static void fb_big(int row, const char *s, bool center)
+{
+    int col = 0;
+    if (center) {
+        int w = (int)str_len(s) * 12;
+        col = w >= 128 ? 0 : (128 - w) / 2;
+    }
+    for (; *s && col + 12 <= 128; s++) {
+        char ch = *s;
+        if (ch < 32 || ch > 126) ch = '?';
+        for (int i = 0; i < 6; i++) {
+            uint8_t bits = (i < 5) ? font5x7[ch - 32][i] : 0;
+            uint16_t tall = 0;
+            for (int b = 0; b < 8; b++)
+                if (bits & (1u << b)) tall |= (uint16_t)(3u << (2 * b));
+            for (int d = 0; d < 2; d++) {
+                fb[row][col + 2 * i + d]     = (uint8_t)(tall & 0xFF);
+                fb[row + 1][col + 2 * i + d] = (uint8_t)(tall >> 8);
+            }
+        }
+        col += 12;
+    }
+}
+
+/* ===================== small string helpers ===================== */
+
+static char *cat(char *dst, const char *src)
+{
+    while (*dst) dst++;
+    while (*src) *dst++ = *src++;
+    *dst = 0;
+    return dst;
+}
+
+static void cat_hex(char *dst, uint32_t v)
+{
+    static const char hx[] = "0123456789abcdef";
+    char b[9];
+    for (int i = 7; i >= 0; i--) { b[i] = hx[v & 15u]; v >>= 4; }
+    b[8] = 0;
+    cat(dst, b);
+}
+
+static void cat_uint(char *dst, uint32_t v)
+{
+    char tmp[11];
+    int n = 0;
+    while (*dst) dst++;
+    do { tmp[n++] = (char)('0' + v % 10u); v /= 10u; } while (v);
+    while (n) *dst++ = tmp[--n];
+    *dst = 0;
+}
+
+static void copy_max(char *dst, const char *src, uint32_t max)
+{
+    uint32_t i = 0;
+    for (; i < max && src[i]; i++) {
+        char c = src[i];
+        dst[i] = (c >= 32 && c <= 126) ? c : '?';
+    }
+    dst[i] = 0;
+}
+
+static bool str_eq(const char *a, const char *b)
+{
+    while (*a && *a == *b) { a++; b++; }
+    return *a == *b;
+}
+
+/* Split off the next space-separated word. Returns the word (NUL-ended
+ * in place) and moves *p past it; the rest of the line stays in *p. */
+static char *next_word(char **p)
+{
+    char *s = *p;
+    while (*s == ' ') s++;
+    char *w = s;
+    while (*s && *s != ' ') s++;
+    if (*s) *s++ = 0;
+    *p = s;
+    return w;
+}
+
+/* Strict decimal parse: digits only, no overflow, at most max. */
+static bool parse_u64(const char *s, uint64_t max, uint64_t *out)
+{
+    uint64_t v = 0;
+    if (!*s) return false;
+    for (; *s; s++) {
+        if (*s < '0' || *s > '9') return false;
+        uint64_t d = (uint64_t)(*s - '0');
+        if (v > (max - d) / 10u) return false;
+        v = v * 10u + d;
+    }
+    *out = v;
+    return true;
+}
+
+static bool parse_u32(const char *s, uint32_t max, uint32_t *out)
+{
+    uint32_t v = 0;
+    if (!*s) return false;
+    for (; *s; s++) {
+        if (*s < '0' || *s > '9') return false;
+        uint32_t d = (uint32_t)(*s - '0');
+        if (v > (max - d) / 10u) return false;
+        v = v * 10u + d;
+    }
+    *out = v;
+    return true;
+}
+
+/* ===================== BID button (Timer0 interrupt) ===================== */
+
+#define PRESS_RING 8u
+static volatile uint32_t btn_presses_isr;          /* presses counted in the ISR */
+static volatile uint64_t btn_press_ms[PRESS_RING]; /* when each press counted */
+static volatile bool     btn_held_isr;
+#define IOX_REG(off)        (*(volatile uint32_t *)(IOX_BASE + (off)))
+#define IOX_BIOSEL_OFFSET   0x200u
+#define IOX_PB(off)         IOX_REG((off) + 4u)       /* port B = port index 1 */
+
+static volatile uint32_t isr_ticks;
+static volatile bool     btn_raw_low;              /* pin level at the last sample */
+static uint32_t          btn_integ;                /* press: lows in a row; held: release counter */
+
+/* Diagnostics: every stretch of time the pin read low ("run"). */
+#define RUN_RING 32u
+struct btn_run_rec { uint16_t ms; uint8_t counted; uint8_t held_before; };
+static volatile struct btn_run_rec run_ring[RUN_RING];
+static volatile uint32_t run_head;                 /* runs recorded by the ISR */
+static bool     run_low;
+static uint32_t run_ms;
+static uint8_t  run_counted, run_held_before;
+
+static void on_timer0(uint32_t pending)
+{
+    (void)pending;
+    isr_ticks++;
+    bool low = !gpio_get(BTN_PORT, BTN_PIN);       /* low = pressed */
+    btn_raw_low = low;
+
+    if (low && !run_low) { run_ms = 0; run_counted = 0; run_held_before = btn_held_isr; }
+    if (low && run_ms < 65535u) run_ms++;
+    if (!low && run_low) {
+        volatile struct btn_run_rec *r = &run_ring[run_head % RUN_RING];
+        r->ms = (uint16_t)run_ms;
+        r->counted = run_counted;
+        r->held_before = run_held_before;
+        run_head++;
+    }
+    run_low = low;
+
+    if (!btn_held_isr) {
+        if (!low) { btn_integ = 0; return; }
+        if (++btn_integ >= PRESS_TICKS) {          /* press: 2 ms low */
+            btn_held_isr = true;
+            btn_integ = RELEASE_TICKS;
+            run_counted = 1;
+            btn_press_ms[btn_presses_isr % PRESS_RING] = millis();
+            btn_presses_isr++;
+        }
+    } else if (low) {
+        if (btn_integ < RELEASE_TICKS) btn_integ++;
+    } else if (--btn_integ == 0) {                 /* release: 30 ms net high */
+        btn_held_isr = false;
+    }
+}
+
+/* ===================== auction state ===================== */
+
+enum tag_state { ST_IDLE, ST_OPEN, ST_PENDING, ST_WON, ST_LOST };
+static const char *const state_name[] = { "idle", "open", "pending", "won", "lost" };
+
+static enum tag_state state = ST_IDLE;
+static char     tag_name[11] = "TAG";
+static uint32_t lot_id;
+static char     lot_title[43];        /* two OLED rows */
+static uint32_t price;                /* current highest bid */
+static uint32_t step;                 /* minimum raise */
+static bool     leading;              /* this TAG holds the highest bid */
+static uint32_t my_bid;               /* amount of our last BID */
+static uint32_t bid_nonce;            /* counts every BID this boot */
+static uint64_t bid_sent_at;
+static char     notice[22];
+static uint64_t notice_until;
+static uint32_t presses, bad_lines;
+static uint64_t last_rx_at;
+static uint64_t ends_at;              /* 0 = no countdown for this lot */
+static bool     dirty = true;
+/* paying for a lot this TAG won */
+enum pay_state { PAY_NONE, PAY_ASKED, PAY_SENT, PAY_DONE, PAY_FAILED };
+static enum pay_state pay_state = PAY_NONE;
+static uint64_t pay_nonce, pay_gas, pay_fee, pay_tip;
+static int      wallet_rc = 1;        /* 1 = not started, 0 = ready, < 0 = error */
+static int      wallet_new;
+static uint32_t wallet_sign_ms;
+
+/* "0.0063" for 6300 units (1 unit = 0.000001 ETH) */
+static void cat_eth(char *dst, uint32_t units)
+{
+    char frac[8];
+    uint32_t f = units % 1000000u;
+    cat_uint(dst, units / 1000000u);
+    if (f == 0) return;
+    for (int i = 5; i >= 0; i--) { frac[i] = (char)('0' + f % 10u); f /= 10u; }
+    int n = 6;
+    while (n > 0 && frac[n - 1] == '0') n--;
+    frac[n] = 0;
+    cat(dst, ".");
+    cat(dst, frac);
+}
+
+static void send_addr(void)
+{
+    char out[100];
+    if (wallet_rc != 0) {
+        out[0] = 0; cat(out, "ERR wallet "); cat_uint(out, (uint32_t)(-wallet_rc)); cat(out, "\n");
+        link_send(out);
+        return;
+    }
+    out[0] = 0;
+    cat(out, "ADDR "); cat(out, wallet_address_text());
+    cat(out, " new="); cat_uint(out, (uint32_t)wallet_new);
+    cat(out, " sign="); cat_uint(out, wallet_sign_ms);
+    cat(out, " cap="); cat_uint(out, SPEND_CAP);
+    cat(out, "\n");
+    link_send(out);
+}
+
+static void set_notice(const char *s, uint64_t now)
+{
+    copy_max(notice, s, 21);
+    notice_until = now + NOTICE_MS;
+    dirty = true;
+}
+
+static void send_err(const char *what)
+{
+    char out[48] = "ERR ";
+    cat(out, what);
+    cat(out, "\n");
+    link_send(out);
+    bad_lines++;
+}
+
+static void handle_line(char *line, uint64_t now)
+{
+    char *p = line;
+    char *cmd = next_word(&p);
+
+    if (str_eq(cmd, "T")) {                      /* link test echo */
+        char out[112] = "E T ";
+        cat(out, p);
+        cat(out, "\n");
+        link_send(out);
+        return;
+    }
+    if (str_eq(cmd, "PING")) { link_send("PONG\n"); return; }
+    if (str_eq(cmd, "ADDR")) { send_addr(); return; }
+
+    if (str_eq(cmd, "NAME")) {
+        char n[11];
+        copy_max(n, p, 10);
+        if (!str_eq(n, tag_name)) { copy_max(tag_name, n, 10); dirty = true; }
+        return;
+    }
+
+    if (str_eq(cmd, "IDLE")) {
+        state = ST_IDLE; leading = false; pay_state = PAY_NONE; dirty = true;
+        return;
+    }
+
+    if (str_eq(cmd, "LOT")) {
+        uint32_t id, pr, st;
+        char *a = next_word(&p), *b = next_word(&p), *c = next_word(&p);
+        if (!parse_u32(a, MAX_PRICE, &id) || !parse_u32(b, MAX_PRICE, &pr) ||
+            !parse_u32(c, MAX_PRICE, &st) || st == 0 || pr > MAX_PRICE - st) {
+            send_err("LOT");
+            return;
+        }
+        lot_id = id; price = pr; step = st; leading = false; ends_at = 0; pay_state = PAY_NONE;
+        copy_max(lot_title, *p ? p : "(no title)", 42);
+        state = ST_OPEN; dirty = true;
+        return;
+    }
+
+    /* The rest all name a lot; ignore ones about another lot. */
+    uint32_t id;
+    char *a = next_word(&p);
+    if (!parse_u32(a, MAX_PRICE, &id)) { send_err(cmd); return; }
+    bool ours = (id == lot_id) && state != ST_IDLE;
+
+    if (str_eq(cmd, "PRICE")) {
+        uint32_t pr, lead;
+        if (!parse_u32(next_word(&p), MAX_PRICE, &pr) ||
+            !parse_u32(next_word(&p), 1, &lead) || pr > MAX_PRICE - step) {
+            send_err("PRICE");
+            return;
+        }
+        if (!ours || state == ST_WON || state == ST_LOST) return;
+        bool was_leading = leading;
+        price = pr;
+        leading = (lead == 1u);
+        if (state == ST_PENDING) {
+            if (leading) { state = ST_OPEN; set_notice("Bid accepted", now); }
+            else if (price >= my_bid) {
+                /* Someone else's bid reached the gateway first. Our bid is
+                 * void; the new price is on screen and one tap bids above it.
+                 * We never raise a bid by ourselves: the TAG only bids an
+                 * amount the bidder has seen on this screen. */
+                state = ST_OPEN;
+                set_notice("Too late! Tap again", now);
+            }
+        } else if (was_leading && !leading) {
+            set_notice("Outbid! Tap to bid", now);
+        }
+        dirty = true;
+        return;
+    }
+
+    if (str_eq(cmd, "LEFT")) {
+        uint32_t secs;
+        if (!parse_u32(next_word(&p), MAX_LEFT_S, &secs)) { send_err("LEFT"); return; }
+        if (!ours || state == ST_WON || state == ST_LOST) return;
+        ends_at = now + (uint64_t)secs * 1000u;
+        dirty = true;
+        return;
+    }
+
+    if (str_eq(cmd, "ACK")) {
+        uint32_t amt;
+        if (!parse_u32(next_word(&p), MAX_PRICE, &amt)) { send_err("ACK"); return; }
+        if (!ours || state != ST_PENDING || amt != my_bid) return;
+        price = amt; leading = true; state = ST_OPEN;
+        set_notice("Bid accepted", now);
+        return;
+    }
+
+    if (str_eq(cmd, "NAK")) {
+        char *why = next_word(&p);
+        char *pr_s = next_word(&p);
+        uint32_t pr = 0;
+        bool has_price = *pr_s && parse_u32(pr_s, MAX_PRICE - step, &pr);
+        if (!ours || state != ST_PENDING) return;
+        state = ST_OPEN;
+        if (has_price && pr > price) { price = pr; leading = false; }
+        if (str_eq(why, "stale") || str_eq(why, "outbid")) {
+            set_notice("Too late! Tap again", now);
+        } else {
+            char msg[22] = "Refused: ";
+            char w[13];
+            copy_max(w, *why ? why : "?", 12);
+            cat(msg, w);
+            set_notice(msg, now);
+        }
+        return;
+    }
+
+    if (str_eq(cmd, "PAY")) {
+        uint32_t amt;
+        uint64_t n, gas, fee, tip;
+        if (!parse_u32(next_word(&p), MAX_PRICE, &amt) || !parse_u64(next_word(&p), 0xFFFFFFFFFFFFULL, &n) ||
+            !parse_u64(next_word(&p), PAY_MAX_GAS, &gas) || !parse_u64(next_word(&p), PAY_MAX_FEE, &fee) ||
+            !parse_u64(next_word(&p), PAY_MAX_FEE, &tip)) {
+            send_err("PAY");
+            return;
+        }
+        if (!ours || state != ST_WON) { send_err("pay notwon"); return; }
+        if (amt != price || amt > SPEND_CAP) { send_err("pay amount"); return; }
+        if (tip > fee || gas < 21000u || gas * fee > PAY_MAX_GAS_COST) { send_err("pay gas"); return; }
+        if (pay_state == PAY_DONE) { send_err("pay done"); return; }
+        pay_nonce = n; pay_gas = gas; pay_fee = fee; pay_tip = tip;
+        pay_state = PAY_ASKED;
+        dirty = true;
+        return;
+    }
+
+    if (str_eq(cmd, "PAID")) {
+        char *res = next_word(&p);
+        if (!ours || state != ST_WON || pay_state != PAY_SENT) return;
+        pay_state = str_eq(res, "ok") ? PAY_DONE : PAY_FAILED;
+        set_notice(pay_state == PAY_DONE ? "Payment confirmed" : "Payment failed", now);
+        return;
+    }
+
+    if (str_eq(cmd, "CLOSE")) {
+        char *res = next_word(&p);
+        uint32_t pr;
+        if (!parse_u32(next_word(&p), MAX_PRICE, &pr) ||
+            !(str_eq(res, "WON") || str_eq(res, "LOST"))) {
+            send_err("CLOSE");
+            return;
+        }
+        if (!ours) return;
+        price = pr;
+        state = str_eq(res, "WON") ? ST_WON : ST_LOST;
+        leading = (state == ST_WON);
+        dirty = true;
+        return;
+    }
+
+    send_err("cmd");
+}
+
+static void on_bid_press(uint64_t now)
+{
+    if (state == ST_OPEN && !leading && wallet_rc != 0) {
+        set_notice("No wallet: no bids", now);
+    } else if (state == ST_OPEN && !leading && price + step > SPEND_CAP) {
+        set_notice("Over your limit", now);
+    } else if (state == ST_OPEN && !leading) {
+        static const char hx[] = "0123456789abcdef";
+        uint8_t digest[32], sig[64];
+        my_bid = price + step;
+        eth_bid_digest(lot_id, my_bid, digest);
+        if (wallet_sign(digest, sig) != WALLET_OK) { set_notice("Signing failed", now); return; }
+        bid_nonce++;
+        char out[200] = "BID ";
+        cat_uint(out, lot_id);   cat(out, " ");
+        cat_uint(out, my_bid);   cat(out, " ");
+        cat_uint(out, bid_nonce); cat(out, " ");
+        char *h = out + str_len(out);
+        for (int i = 0; i < 64; i++) { *h++ = hx[sig[i] >> 4]; *h++ = hx[sig[i] & 15]; }
+        *h = 0;
+        cat(out, "\n");
+        link_send(out);
+        state = ST_PENDING;
+        bid_sent_at = now;
+        dirty = true;
+    } else if (state == ST_OPEN && leading) {
+        set_notice("You already lead", now);
+    } else if (state == ST_PENDING) {
+        set_notice("Waiting for reply", now);
+    } else if (state == ST_WON && pay_state == PAY_ASKED) {
+        static const char hx[] = "0123456789abcdef";
+        uint8_t digest[32], sig[64];
+        eth_pay_tx_digest(pay_nonce, pay_tip, pay_fee, pay_gas, lot_id, price, digest);
+        if (wallet_sign(digest, sig) != WALLET_OK) { set_notice("Signing failed", now); return; }
+        char out[200] = "PAYTX ";
+        cat_uint(out, lot_id); cat(out, " ");
+        char nb[24]; uint32_t nlen = 0; uint64_t v = pay_nonce;
+        do { nb[nlen++] = (char)('0' + v % 10u); v /= 10u; } while (v);
+        char *h = out + str_len(out);
+        while (nlen) *h++ = nb[--nlen];
+        *h++ = ' ';
+        for (int i = 0; i < 64; i++) { *h++ = hx[sig[i] >> 4]; *h++ = hx[sig[i] & 15]; }
+        *h = 0;
+        cat(out, "\n");
+        link_send(out);
+        pay_state = PAY_SENT;
+        set_notice("Payment signed", now);
+    } else if (state == ST_WON && pay_state == PAY_SENT) {
+        set_notice("Paying...", now);
+    } else if (state == ST_IDLE) {
+        set_notice("No lot open", now);
+    }
+}
+
+/* ===================== screens ===================== */
+
+/* Whole seconds left on the lot, rounded up; 0 when there is no countdown
+ * or it has run out. */
+static uint32_t secs_left(uint64_t now)
+{
+    if (!ends_at || now >= ends_at) return 0;
+    return (uint32_t)((ends_at - now + 999u) / 1000u);
+}
+
+static void draw(uint64_t now)
+{
+    char l[24];
+    bool link_ok = (now - last_rx_at) < LINK_LOST_MS;
+
+    fb_clear();
+    fb_text(0, tag_name);
+    if (state != ST_IDLE) {
+        l[0] = 0; cat(l, "LOT "); cat_uint(l, lot_id);
+        fb_text_right(0, l);
+    }
+
+    switch (state) {
+    case ST_IDLE:
+        fb_big(1, "WAITING", true);
+        fb_text(3, "  for the next lot");
+        if (wallet_rc == 0) {
+            const char *a = wallet_address_text();
+            char a1[22], a2[22];
+            fb_text(4, "Wallet (Sepolia):");
+            copy_max(a1, a, 21);
+            copy_max(a2, a + 21, 21);
+            fb_text(5, a1);
+            fb_text(6, a2);
+        } else {
+            l[0] = 0; cat(l, "WALLET ERROR "); cat_uint(l, (uint32_t)(-wallet_rc));
+            fb_text(5, l);
+        }
+        break;
+
+    case ST_OPEN:
+    case ST_PENDING: {
+        char t1[22], t2[22];
+        copy_max(t1, lot_title, 21);
+        copy_max(t2, str_len(lot_title) > 21 ? lot_title + 21 : "", 21);
+        fb_text(1, t1);
+        fb_text(2, t2);
+        l[0] = 0; cat_uint(l, price);
+        fb_big(3, l, true);
+        if (state == ST_PENDING) {
+            l[0] = 0; cat(l, "Bidding "); cat_uint(l, my_bid); cat(l, "...");
+            fb_text(5, l);
+        } else if (leading) {
+            fb_text(5, "   YOU LEAD");
+        } else {
+            l[0] = 0; cat(l, "BID = "); cat_uint(l, price + step);
+            fb_text(5, l);
+            l[0] = 0; cat(l, "    = "); cat_eth(l, price + step); cat(l, " ETH");
+            fb_text(6, l);
+        }
+        break;
+    }
+
+    case ST_WON:
+        fb_big(1, "YOU WON", true);
+        copy_max(l, lot_title, 21); fb_text(3, l);
+        l[0] = 0; cat(l, "for "); cat_uint(l, price); cat(l, " = "); cat_eth(l, price); cat(l, " ETH");
+        fb_text(4, l);
+        switch (pay_state) {
+        case PAY_ASKED:  fb_text(5, ">> Press BID to PAY"); break;
+        case PAY_SENT:   fb_text(5, "Paying on Sepolia..."); break;
+        case PAY_DONE:   fb_text(5, "PAID on Sepolia"); break;
+        case PAY_FAILED: fb_text(5, "Payment failed"); break;
+        default:         fb_text(5, "Waiting to pay..."); break;
+        }
+        break;
+
+    case ST_LOST:
+        fb_big(1, "SOLD", true);
+        copy_max(l, lot_title, 21); fb_text(4, l);
+        l[0] = 0; cat(l, "to another at "); cat_uint(l, price); fb_text(5, l);
+        break;
+    }
+
+    if (now < notice_until) fb_text(6, notice);
+    if (!link_ok) {
+        fb_text(7, "NO LINK");
+    } else if (state != ST_IDLE) {
+        l[0] = 0; cat(l, "press "); cat_uint(l, btn_presses_isr);
+        fb_text(7, l);
+    }
+    if ((state == ST_OPEN || state == ST_PENDING) && ends_at) {
+        uint32_t s = secs_left(now);
+        if (s == 0) {
+            fb_text_right(7, "closing...");
+        } else {
+            l[0] = 0;
+            cat_uint(l, s / 60u);
+            cat(l, (s % 60u) < 10u ? ":0" : ":");
+            cat_uint(l, s % 60u);
+            cat(l, " left");
+            fb_text_right(7, l);
+        }
+    }
+    oled_flush();
+}
+
+/* LED: solid while BID is held; otherwise
+ *   idle: short blink every 2 s, open and can bid: 2 Hz blink,
+ *   pending: fast flicker, leading or won: solid, lost: off. */
+static bool led_on(uint64_t now, bool held)
+{
+    if (held) return true;
+    switch (state) {
+    case ST_IDLE:    return (now % 2000u) < 100u;
+    case ST_OPEN:    return leading ? true : ((now / 250u) % 2u == 0u);
+    case ST_PENDING: return (now / 80u) % 2u == 0u;
+    case ST_WON:     return pay_state == PAY_ASKED ? ((now / 250u) % 2u == 0u) : true;
+    default:         return false;
+    }
+}
+
+/* ============================ main ============================ */
+
+#define LINE_MAX 100
+
+int main(void)
+{
+    bao_init();
+
+    gpio_init(LED_PORT, LED_PIN);
+    gpio_set_dir(LED_PORT, LED_PIN, true);
+    gpio_put(LED_PORT, LED_PIN, false);
+
+    gpio_init(BTN_PORT, BTN_PIN);
+    gpio_set_dir(BTN_PORT, BTN_PIN, false);
+    gpio_pull_up(BTN_PORT, BTN_PIN);
+    gpio_set_schmitt(BTN_PORT, BTN_PIN, true);   /* clean edges from a slow, pulled-up line */
+    /* BIOSEL hands pins to the BIO co-processor, which then overrides
+     * GPIO on that pin. This firmware uses no BIO, so make sure no pin is
+     * left handed over (the official HAL never clears it). */
+    IOX_REG(IOX_BIOSEL_OFFSET) = 0;
+
+    oled_init();
+
+    irq_init();
+    irq_set_handler(IRQ_TIMER0, on_timer0);
+    timer0_start_periodic_ms(BTN_TICK_MS);
+
+    link_rx_start();
+    link_send("\nBOOT baobid-tag " FW_VERSION "\n");
+    {
+        int created = 0;
+        wallet_rc = wallet_init(&created, &wallet_sign_ms);
+        wallet_new = created;
+        send_addr();
+    }
+
+    char line[LINE_MAX + 1];
+    uint32_t len = 0;
+    bool overflow = false;
+    bool held = false;
+    uint32_t presses_seen = 0;
+    uint64_t flash_until = 0;
+    enum tag_state st_sent = ST_IDLE;
+    uint32_t lot_sent = 0xFFFFFFFFu, price_sent = 0xFFFFFFFFu;
+    bool lead_sent = false;
+    uint32_t loop_max = 0;
+    uint64_t loop_start = millis();
+    uint64_t next_hb = millis() + 1000;
+    uint64_t next_draw = 0;
+    bool link_was_ok = false;
+    uint32_t shown_left = 0;
+    last_rx_at = 0;
+
+    while (1) {
+        uint64_t now = millis();
+        if (now - loop_start > loop_max) loop_max = (uint32_t)(now - loop_start);
+        loop_start = now;
+
+        /* ---- lines from the XIAO ---- */
+        uint8_t chunk[64];
+        uint32_t got;
+        while ((got = link_read(chunk, sizeof(chunk))) > 0) {
+            last_rx_at = now;
+            for (uint32_t i = 0; i < got; i++) {
+                char c = (char)chunk[i];
+                if (c == '\r') continue;
+                if (c != '\n') {
+                    if (len < LINE_MAX) line[len++] = c;
+                    else overflow = true;
+                    continue;
+                }
+                line[len] = 0;
+                if (overflow) send_err("long");
+                else if (len > 0) handle_line(line, now);
+                len = 0;
+                overflow = false;
+            }
+        }
+
+        /* ---- BID presses counted by the timer interrupt ---- */
+        if (held != btn_held_isr) { held = btn_held_isr; }
+        uint32_t isr_presses = btn_presses_isr;
+        if (isr_presses != presses_seen) {
+            uint64_t at = btn_press_ms[presses_seen % PRESS_RING];
+            presses_seen++;                 /* one press per pass, none lost */
+            presses++;
+            enum tag_state st_at = state;
+            bool lead_at = leading;
+            on_bid_press(now);              /* the BID line goes out first */
+            flash_until = now + PRESS_FLASH_MS;
+            next_draw = 0;                  /* show the result of the press at once */
+            char msg[64] = "BTN ";
+            cat_uint(msg, presses);
+            cat(msg, " st="); cat(msg, state_name[st_at]);
+            cat(msg, " lead="); cat_uint(msg, lead_at ? 1u : 0u);
+            cat(msg, " lag="); cat_uint(msg, now >= at ? (uint32_t)(now - at) : 0u);
+            cat(msg, "\n");
+            link_send(msg);
+        }
+
+        /* ---- bid with no answer ---- */
+        if (state == ST_PENDING && (now - bid_sent_at) >= BID_TIMEOUT_MS) {
+            state = ST_OPEN;
+            set_notice("No answer, try again", now);
+        }
+
+        /* ---- notices expiring, link coming and going ---- */
+        if (notice_until && now >= notice_until) { notice_until = 0; dirty = true; }
+        bool link_ok = last_rx_at && (now - last_rx_at) < LINK_LOST_MS;
+        if (link_ok != link_was_ok) { link_was_ok = link_ok; dirty = true; }
+        static uint32_t shown_runs;
+        if (state == ST_IDLE && run_head != shown_runs) { shown_runs = run_head; dirty = true; }
+        static uint32_t shown_presses;
+        if (btn_presses_isr != shown_presses) { shown_presses = btn_presses_isr; dirty = true; }
+        if (ends_at && (state == ST_OPEN || state == ST_PENDING)) {
+            uint32_t s = secs_left(now);
+            if (s != shown_left) { shown_left = s; dirty = true; }
+        }
+
+        /* LED is on whenever the chip sees the button down (raw pin), so a
+         * press that does not light it never reached the chip. */
+        gpio_put(LED_PORT, LED_PIN, btn_raw_low || now < flash_until || led_on(now, held));
+
+        /* ---- pin-register dump for the BID pin's port, at boot and every 10 s ---- */
+        static uint64_t next_iox;
+        if (now >= next_iox) {
+            next_iox = now + 10000u;
+            char il[160] = "IOX";
+            cat(il, " af=");   cat_hex(il, IOX_REG(0x0008u));
+            cat(il, " oe=");   cat_hex(il, IOX_PB(0x148u));
+            cat(il, " pu=");   cat_hex(il, IOX_PB(0x160u));
+            cat(il, " in=");   cat_hex(il, IOX_PB(0x178u));
+            cat(il, " out=");  cat_hex(il, IOX_PB(0x130u));
+            cat(il, " schm="); cat_hex(il, IOX_PB(0x230u));
+            cat(il, " bio=");  cat_hex(il, IOX_REG(IOX_BIOSEL_OFFSET));
+            cat(il, "\n");
+            link_send(il);
+        }
+
+        /* ---- button diagnostics: one RUN line per low stretch, at most 20 a second ---- */
+        static uint32_t run_sent, runs_this_sec, runs_dropped;
+        static uint64_t run_sec;
+        if (now - run_sec >= 1000u) { run_sec = now; runs_this_sec = 0; }
+        while (run_sent != run_head) {
+            if (run_head - run_sent > RUN_RING) { runs_dropped += run_head - run_sent - RUN_RING; run_sent = run_head - RUN_RING; }
+            struct btn_run_rec r = run_ring[run_sent % RUN_RING];
+            run_sent++;
+            if (runs_this_sec >= 20u) { runs_dropped++; continue; }
+            runs_this_sec++;
+            char rl[40] = "RUN ";
+            cat_uint(rl, r.ms);
+            cat(rl, " c="); cat_uint(rl, r.counted);
+            cat(rl, " h="); cat_uint(rl, r.held_before);
+            cat(rl, "\n");
+            link_send(rl);
+        }
+
+        /* ---- tell the gateway whenever what the screen shows changes ---- */
+        if (state != st_sent || lot_id != lot_sent || price != price_sent || leading != lead_sent) {
+            st_sent = state; lot_sent = lot_id; price_sent = price; lead_sent = leading;
+            char st[80] = "ST ";
+            cat(st, state_name[state]);
+            cat(st, " lot="); cat_uint(st, lot_id);
+            cat(st, " price="); cat_uint(st, price);
+            cat(st, " lead="); cat_uint(st, leading ? 1u : 0u);
+            cat(st, "\n");
+            link_send(st);
+        }
+
+        /* ---- heartbeat ---- */
+        if (now >= next_hb) {
+            next_hb = now + 2000;
+            char hb[200] = "HB ";
+            cat_uint(hb, (uint32_t)(now / 1000));
+            cat(hb, " st="); cat(hb, state_name[state]);
+            cat(hb, " lot="); cat_uint(hb, lot_id);
+            cat(hb, " price="); cat_uint(hb, price);
+            cat(hb, " lead="); cat_uint(hb, leading ? 1u : 0u);
+            cat(hb, " left="); cat_uint(hb, secs_left(now));
+            cat(hb, " btn="); cat_uint(hb, presses);
+            cat(hb, " bad="); cat_uint(hb, bad_lines);
+            cat(hb, " i2c="); cat_uint(hb, i2c_khz);
+            cat(hb, " loop="); cat_uint(hb, loop_max);
+            cat(hb, " tick="); cat_uint(hb, isr_ticks);
+            cat(hb, " held="); cat_uint(hb, btn_held_isr ? 1u : 0u);
+            cat(hb, " pin="); cat_uint(hb, gpio_get(BTN_PORT, BTN_PIN) ? 1u : 0u);
+            cat(hb, " runs="); cat_uint(hb, run_head);
+            cat(hb, " rdrop="); cat_uint(hb, runs_dropped);
+            cat(hb, " pay="); cat_uint(hb, (uint32_t)pay_state);
+            loop_max = 0;
+            cat(hb, "\n");
+            link_send(hb);
+        }
+
+        /* ---- OLED: as soon as something changed (changed rows only) ---- */
+        if (dirty && now >= next_draw) {
+            dirty = false;
+            next_draw = now + DRAW_GAP_MS;
+            draw(now);
+        }
+    }
+}
