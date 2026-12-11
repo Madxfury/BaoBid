@@ -1,0 +1,11 @@
+# Laptop tools: auctioneer console, settlement on Sepolia, contract tests.
+#   python3 -m venv tools/.venv && tools/.venv/bin/pip install -r tools/requirements.txt
+pyserial==3.5
+web3==8.0.0
+eth-account==0.14.0
+eth-utils==6.0.0
+rlp==5.0.0
+py-solc-x==2.1.0
+eth-tester[py-evm]==0.14.0b1
+# Only for ble_gateway_test.py (a TAG's Bluetooth link straight from the laptop):
+bleak>=0.22
