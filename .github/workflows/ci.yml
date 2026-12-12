@@ -95,6 +95,26 @@ jobs:
           name: baobid-tag-dabao
           path: dabao-sdk/build/baobid_tag.uf2
 
+      - name: Build the TAG firmware with the key in the MMU vault (tag/sdk)
+        working-directory: dabao-sdk
+        run: |
+          git apply "$GITHUB_WORKSPACE/tag/sdk/bao_mmu_vault.patch"
+          BAO_MMU=1 bash bao_flash.sh build baobid_tag
+          mv build/baobid_tag.uf2 build/baobid_tag_mmu.uf2
+          ln -s "$GITHUB_WORKSPACE/tag/sdk/vault_probe" examples/baobid_probe
+          BAO_MMU=1 bash bao_flash.sh build baobid_probe
+          echo 'MMU vault build:' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          sha256sum build/baobid_tag_mmu.uf2 | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: baobid-tag-dabao-mmu
+          path: |
+            dabao-sdk/build/baobid_tag_mmu.uf2
+            dabao-sdk/build/baobid_probe.uf2
+
   esp32-firmware:
     name: Gateway and XIAO firmware (ESP32)
     runs-on: ubuntu-latest

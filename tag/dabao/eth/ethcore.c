@@ -12,7 +12,7 @@ static const uint8_t ROTC[24] = { 1,3,6,10,15,21,28,36,45,55,2,14,27,41,56,8,25,
 static const uint8_t PILN[24] = { 10,7,11,17,18,3,5,16,8,21,24,4,15,23,19,13,12,2,20,14,22,9,6,1 };
 #define ROTL64(x, y) (((x) << (y)) | ((x) >> (64 - (y))))
 
-static void keccakf(uint64_t st[25])
+void eth_keccakf_soft(uint64_t st[25])
 {
     for (int r = 0; r < 24; r++) {
         uint64_t bc[5], t;
@@ -31,6 +31,8 @@ static void keccakf(uint64_t st[25])
     }
 }
 
+void (*eth_keccakf)(uint64_t st[25]) = eth_keccakf_soft;
+
 void keccak256(const uint8_t *in, size_t len, uint8_t out[32])
 {
     uint64_t st[25] = { 0 };
@@ -38,11 +40,11 @@ void keccak256(const uint8_t *in, size_t len, uint8_t out[32])
     size_t pos = 0;
     for (size_t i = 0; i < len; i++) {
         st[pos / 8] ^= (uint64_t)in[i] << (8 * (pos % 8));
-        if (++pos == rate) { keccakf(st); pos = 0; }
+        if (++pos == rate) { eth_keccakf(st); pos = 0; }
     }
     st[pos / 8] ^= (uint64_t)0x01 << (8 * (pos % 8));               /* Keccak, not SHA-3 (0x06) */
     st[(rate - 1) / 8] ^= (uint64_t)0x80 << (8 * ((rate - 1) % 8));
-    keccakf(st);
+    eth_keccakf(st);
     for (int i = 0; i < 32; i++) out[i] = (uint8_t)(st[i / 8] >> (8 * (i % 8)));
 }
 
@@ -188,6 +190,15 @@ static uint32_t rlp_u64(uint8_t *o, uint64_t v)
     uint8_t b[8];
     for (int i = 7; i >= 0; i--) { b[i] = (uint8_t)v; v >>= 8; }
     return rlp_num_be(o, b, 8);
+}
+
+void eth_calldata_digest(uint32_t lot, uint8_t out[32])
+{
+    uint8_t m[32 + 36];
+    u256_from_u32(m, 36);                                               /* uint256(len(calldata)) */
+    m[32] = 0xc2; m[33] = 0x90; m[34] = 0xd6; m[35] = 0x91;             /* pay(uint256) */
+    u256_from_u32(m + 36, lot);
+    keccak256(m, sizeof(m), out);
 }
 
 void eth_pay_tx_digest(uint64_t nonce, uint64_t tip_wei, uint64_t max_fee_wei, uint64_t gas,
