@@ -339,7 +339,7 @@ def settle(gw, lot, start, title, walk_away=False):
         nonce, gas, fee, tip = st.pay_request(lot, amount, wallet)
         pay_line = f"{n} PAY {lot} {amount} {nonce} {gas} {fee} {tip}"
         gw.send(pay_line, show=False)
-        gw.send(f"paynote TAG {n}: press BID to pay", show=False)
+        gw.send(f"paynote TAG {n}: BID to pay", show=False)  # the gateway shows 21 characters
         say(f"TAG {n}: press BID to pay {amount / 1e6} ETH ({seconds} s)")
         end, last_resend = time.time() + seconds, time.time()
         while time.time() < end:
