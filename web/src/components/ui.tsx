@@ -47,7 +47,7 @@ export function ButtonLink({
 export type Provenance = "chain" | "loading" | "error";
 
 const provenance: Record<Provenance, { label: string; dot: string; title: string }> = {
-  chain: { label: "From Sepolia", dot: "bg-live", title: "Read from the Sepolia chain by your browser, refreshed every 20 seconds" },
+  chain: { label: "From Sepolia", dot: "bg-live", title: "Read from the Sepolia chain, refreshed every 20 seconds" },
   loading: { label: "Reading Sepolia", dot: "bg-paddle", title: "Reading the contract's history from Sepolia" },
   error: { label: "Sepolia unreachable", dot: "bg-halt", title: "The Sepolia RPC did not answer; retrying" },
 };
