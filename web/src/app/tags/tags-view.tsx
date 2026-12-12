@@ -36,7 +36,12 @@ export function TagsView() {
                 <TagPhoto label={`TAG ${tag}`} className="h-64" sizes="200px" />
               </div>
               <div className="min-w-0 flex-1">
-                <h2 className="text-2xl font-bold">TAG {tag}</h2>
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="text-2xl font-bold">TAG {tag}</h2>
+                  <Link className="text-sm font-semibold text-cobalt hover:underline" href={`/tags/${tag}`}>
+                    Owner and claim
+                  </Link>
+                </div>
                 {full ? (
                   <>
                     <p className="mt-3 text-xs font-medium text-ink-3">Wallet, made on the chip</p>
@@ -87,7 +92,7 @@ export function TagsView() {
         <h2 className="text-xl font-bold">What a TAG will and won&apos;t sign</h2>
         <ul className="mt-4 grid gap-3 text-ink-2 sm:grid-cols-2">
           <li>A bid only after a physical press, for exactly the price + step on its own screen.</li>
-          <li>No bid above 0.05 ETH, whatever the gateway asks for.</li>
+          <li>No bid above 0.05 ETH, or above the limit its owner signed, whatever the gateway asks for.</li>
           <li>A payment only for the lot it won, at exactly the price it won.</li>
           <li>At most 400,000 gas, 200 gwei per gas and 0.004 ETH of gas in all.</li>
           <li>Money can only go to the BaoBidAuction contract, whose address is built into the firmware.</li>

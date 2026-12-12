@@ -31,13 +31,12 @@
 #include "tag_link.h"
 #include "oled.h"
 #include "feedback.h"
+#include "gw_screen.h"   // every screen and animation (gfx.h engine, shared with the TAGs)
 
 using auction::Lot;
 
 enum TagState : uint8_t { SEARCHING, LINKING, LINKED, READY, OFF };
 const char *const STATE_WORD[] = { "searching", "linking", "linked", "ready", "off" };
-const char *const STATE_SHOWN[] = { "searching...", "linking...", "linked", "READY", "switched OFF" };
-const char *const STATE_SHORT[] = { "--", "..", "..", "ok", "OFF" };
 
 struct TagView {
   bool linked = false;
@@ -48,6 +47,7 @@ struct TagView {
   uint32_t lines = 0, links = 0, drops = 0, fails = 0, resyncs = 0;
   uint8_t mismatches = 0;    // heartbeats in a row that disagree with the auction
   char st[8] = "";           // Dabao screen state from HB / ST
+  char owner[13] = "";       // who claimed the TAG (from its ADDR line), "" = nobody
   TagState state = SEARCHING;
 };
 
@@ -62,6 +62,7 @@ bool oledWasReady = false;
 uint32_t lastDraw = 0, lastStatus = 0, lastLeftSync = 0;
 uint32_t lastShownLeft = 0;
 uint32_t resultAt = 0;     // when the lot closed
+uint32_t lotTotalMs = 0;   // longest countdown of this lot, for the screen's bar
 char payNote[22] = "";     // payment status from the laptop, shown under SOLD
 char gatewayMac[18];
 
@@ -176,6 +177,7 @@ void openLot(uint32_t price, uint32_t step, uint32_t secs, const String &title, 
   lot.start = lot.price = price;
   lot.step = step;
   lot.endsAt = now + secs * 1000u;
+  lotTotalMs = secs * 1000u;
   snprintf(lot.title, sizeof(lot.title), "%s", title.c_str());
   lastShownLeft = secs;
   usb("GW LOT %lu open price=%lu step=%lu secs=%lu title=%s", lot.id, lot.price, lot.step, secs, lot.title);
@@ -304,6 +306,7 @@ void onTagLine(int t, const char *text, uint32_t now) {
       if (first) {
         usb("GW HELLO %d %s", t + 1, mac);
         syncTag(t, now);
+        sendTo(t, "ADDR");     // learn the TAG's owner
       }
     } else {
       usb("GW WRONG %d got \"%s\", expected %s %s; dropping it", t + 1, text + 6, cfg::TAGS[t].name, cfg::TAGS[t].mac);
@@ -324,6 +327,15 @@ void onTagLine(int t, const char *text, uint32_t now) {
     size_t n = 0;
     while (s[n] && s[n] != ' ' && n + 1 < sizeof(v.st)) { v.st[n] = s[n]; n++; }
     v.st[n] = 0;
+  } else if (!strncmp(text, "ADDR ", 5)) {
+    char o[13] = "";
+    if (field(text, "owner", o, sizeof(o))) {
+      if (!strcmp(o, "-")) o[0] = 0;
+      if (strcmp(o, v.owner)) {
+        strcpy(v.owner, o);
+        usb("GW OWNER %d %s", t + 1, o[0] ? o : "-");
+      }
+    }
   } else if (!strncmp(text, "BOOT ", 5)) {
     syncTag(t, now);    // the Dabao just started (TAG switched on)
   }
@@ -451,6 +463,7 @@ void onUsbLine(String line, uint32_t now) {
     if (lot.phase != auction::OPEN) { usb("GW ERR no lot open"); return; }
     if (!auction::parseU32(args.c_str(), auction::MAX_SECONDS, secs) || secs < 1) { usb("GW ERR usage: time <seconds>"); return; }
     lot.endsAt = now + secs * 1000u;
+    if (secs * 1000u > lotTotalMs) lotTotalMs = secs * 1000u;
     usb("GW LEFT %lu %lu", lot.id, secs);
     sendLeftAll(now);
     return;
@@ -500,88 +513,25 @@ void readUsb(uint32_t now) {
 
 // ---------- screen, LEDs ----------
 
-void header(const char *left, const char *right) {
-  oled.fillPage(0, 0xFF);
-  oled.text(0, 2, left, true);
-  if (right) oled.text(0, 126 - Oled::width(right), right, true);
-}
-
-void centeredBig(int page, const char *s) {
-  int w = 12 * (int)strlen(s);
-  oled.big(page, w < 128 ? (128 - w) / 2 : 0, s);
-}
-
-void centered(int page, const char *s, bool invert = false) {
-  int w = Oled::width(s);
-  oled.text(page, w < 128 ? (128 - w) / 2 : 0, s, invert);
-}
-
-// The lot title's first 21 characters (one OLED row).
-void titleRow(int page) {
-  char row[22];
-  size_t n = 0;
-  while (n < 21 && lot.title[n]) { row[n] = lot.title[n]; n++; }
-  row[n] = 0;
-  oled.text(page, 0, row);
-}
-
-void drawIdle(uint32_t now) {
-  header("BaoBid GATEWAY", "v" GATEWAY_VERSION);
-  for (int t = 0; t < cfg::NTAGS; t++) {
-    const TagView &v = tv[t];
-    int page = 2 + 2 * t;
-    int x = oled.text(page, 0, cfg::TAGS[t].name) + 6;
-    oled.text(page, x, STATE_SHOWN[v.state], v.state == READY);
-    if (v.state == OFF) oled.text(page + 1, 0, "  slide switch ON?");
-  }
-  centered(7, "waiting for a lot");
-}
-
-void drawOpen(uint32_t now) {
-  char l[24], r[12];
-  uint32_t left = auction::secondsLeft(lot, now);
-  snprintf(l, sizeof(l), "LOT %lu", lot.id);
-  if (left) snprintf(r, sizeof(r), "%lu:%02lu", left / 60, left % 60);
-  else snprintf(r, sizeof(r), "closing");
-  header(l, r);
-  titleRow(1);
-  snprintf(l, sizeof(l), "%lu", lot.price);
-  centeredBig(3, l);
-  if (lot.leader >= 0) {
-    snprintf(l, sizeof(l), " %s LEADS ", cfg::TAGS[lot.leader].name);
-    centered(5, l, true);
-  } else {
-    centered(5, "no bids yet");
-  }
-  snprintf(l, sizeof(l), "next %lu", lot.price + lot.step);
-  oled.text(7, 0, l);
-  snprintf(l, sizeof(l), "T1 %s T2 %s", STATE_SHORT[tv[0].state], STATE_SHORT[tv[1].state]);
-  oled.text(7, 128 - Oled::width(l), l);
-}
-
-void drawResult(uint32_t now) {
-  char l[24];
-  snprintf(l, sizeof(l), "LOT %lu", lot.id);
-  header(l, lot.phase == auction::SOLD ? "SOLD" : "UNSOLD");
-  titleRow(1);
-  if (lot.phase == auction::SOLD) {
-    snprintf(l, sizeof(l), "%lu", lot.price);
-    centeredBig(2, l);
-    centered(4, "to");
-    centeredBig(5, cfg::TAGS[lot.leader].name);
-    if (payNote[0]) centered(7, payNote);
-  } else {
-    centeredBig(3, "UNSOLD");
-    snprintf(l, sizeof(l), "no bids at %lu", lot.price);
-    centered(6, l);
-  }
-}
-
+// Fill in what the screen needs and let gw_screen.h draw the frame.
 void draw(uint32_t now) {
-  oled.clear();
-  if (lot.phase == auction::OPEN) drawOpen(now);
-  else if (lot.phase == auction::NONE) drawIdle(now);
-  else drawResult(now);
+  gw_in in;
+  in.phase = lot.phase == auction::OPEN ? GW_OPEN : lot.phase == auction::SOLD ? GW_SOLD
+           : lot.phase == auction::UNSOLD ? GW_UNSOLD : GW_IDLE;
+  for (int t = 0; t < cfg::NTAGS; t++) in.tag[t] = (uint8_t)tv[t].state;   // same order as gw_tag
+  in.version = GATEWAY_VERSION;
+  in.lot = lot.id;
+  in.price = lot.price;
+  in.step = lot.step;
+  in.leader = lot.leader;
+  in.title = lot.title;
+  bool open = lot.phase == auction::OPEN;
+  in.left_ms = open && !auction::timeUp(lot, now) ? lot.endsAt - now : 0;
+  in.total_ms = open ? lotTotalMs : 0;
+  in.note = payNote;
+  for (int t = 0; t < 2; t++) in.owner[t] = t < cfg::NTAGS ? tv[t].owner : "";
+  gw_render(&in, now);
+  memcpy(oled.fb, fb, sizeof(oled.fb));
 }
 
 void updateLeds(uint32_t now) {
@@ -661,15 +611,16 @@ void loop() {
     if (now - lastLeftSync >= 10000) sendLeftAll(now);   // keep the TAG countdowns in step
   }
 
-  if (oled.service(now)) {
+  if (oled.service(now)) {          // slide switch ON: the intro plays again
     speaker.play(TUNE(tunes::START));
+    gw_screen_restart(now);
     lastDraw = 0;
   }
   if (oled.ready != oledWasReady) {
     oledWasReady = oled.ready;
     usb("GW OLED %s", oled.ready ? "on" : "off");
   }
-  if (now - lastDraw >= 100) {
+  if (now - lastDraw >= 33) {        // 30 frames a second; only changed pixels go out
     lastDraw = now;
     draw(now);
   }

@@ -19,7 +19,7 @@
 // (tools/fake_gateway.py uses it): Dabao lines are printed there with
 // "D> ", the XIAO's own messages with "X> ".
 //
-//   gateway -> XIAO -> Dabao   LOT / PRICE / LEFT / ACK / NAK / CLOSE / IDLE / PING / T / ADDR / PAY / PAID
+//   gateway -> XIAO -> Dabao   LOT / PRICE / LEFT / ACK / NAK / CLOSE / IDLE / PING / T / ADDR / PAY / PAID / CLAIM
 //   Dabao -> XIAO -> gateway   every Dabao line
 //
 // The XIAO forwards only those gateway commands, so nothing it sends can
@@ -36,11 +36,19 @@
 // the sketch starts again from scratch: it advertises again and the
 // gateway reconnects.
 //
+// Power: the slide switch only cuts the Dabao (and its screen); the XIAO
+// stays on the battery. So when the Dabao has been silent for 10 s and no
+// USB host is attached, the XIAO goes into deep sleep (BLE off, a few uA,
+// cold) and wakes every second just long enough to see whether the
+// Dabao's TX line is up again. When it is, it starts normally. While the
+// switch is ON nothing changes: full speed, BLE always on.
+//
 // Wiring: XIAO D6 (TX) -> 1k -> Dabao PB13, XIAO D7 (RX) <- 1k <- Dabao PB14.
 // Board: XIAO_ESP32C3, USB CDC On Boot: Enabled.
 
 #include <esp_system.h>
 #include <esp_mac.h>
+#include <esp_sleep.h>
 #include <BLEDevice.h>
 #include <BLEServer.h>
 #include <BLEUtils.h>
@@ -51,6 +59,8 @@ const int DABAO_RX = D7;
 const int DABAO_TX = D6;
 const uint32_t LINK_BAUD = 115200;
 const size_t MAX_LINE = 200;   // Dabao heartbeats with diagnostics run past 100
+const uint32_t SLEEP_AFTER_SILENT_MS = 10000;   // Dabao heartbeats every 2 s
+const uint64_t SLEEP_CHECK_US = 1000000;        // wake once a second to look
 
 #define NUS_SERVICE "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
 #define NUS_RX      "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"
@@ -67,6 +77,7 @@ String myMac;
 const char *myName = "TAG ?";
 String fromDabao, fromUsb, fromBle;
 uint32_t lastName = 0;
+uint32_t lastDabaoByte = 0;
 uint32_t refused = 0;
 
 BLEServer *bleServer = nullptr;
@@ -174,7 +185,7 @@ void sendName() {
 }
 
 bool allowedToDabao(const String &line) {
-  static const char *const CMDS[] = { "LOT", "PRICE", "LEFT", "ACK", "NAK", "CLOSE", "IDLE", "PING", "T", "ADDR", "PAY", "PAID" };
+  static const char *const CMDS[] = { "LOT", "PRICE", "LEFT", "ACK", "NAK", "CLOSE", "IDLE", "PING", "T", "ADDR", "PAY", "PAID", "CLAIM" };
   int sp = line.indexOf(' ');
   String cmd = sp < 0 ? line : line.substring(0, sp);
   for (const char *c : CMDS)
@@ -223,7 +234,26 @@ bool addByte(char c, String &buf, String &out) {
   return false;
 }
 
+// The Dabao is powered when its TX line idles high; switched off, the
+// pull-down wins.
+bool dabaoPowered() {
+  pinMode(DABAO_RX, INPUT_PULLDOWN);
+  delayMicroseconds(200);
+  return digitalRead(DABAO_RX) == HIGH;
+}
+
+void sleepUntilDabao() {
+  esp_deep_sleep_disable_rom_logging();   // nothing on the Dabao's RX at each wake
+  esp_sleep_enable_timer_wakeup(SLEEP_CHECK_US);
+  esp_deep_sleep_start();
+}
+
 void setup() {
+  // Woken from deep sleep with the switch still OFF: straight back to sleep,
+  // before USB, UART or BLE start (a few ms awake per second).
+  if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER && !dabaoPowered())
+    sleepUntilDabao();
+
   Serial.begin(115200);
   Serial.setTxTimeoutMs(0);       // never stall when no one reads USB
   Serial1.setRxBufferSize(4096);
@@ -248,16 +278,32 @@ void setup() {
 void loop() {
   String line;
 
-  while (Serial1.available())
+  while (Serial1.available()) {
+    lastDabaoByte = millis();
     if (addByte((char)Serial1.read(), fromDabao, line)) handleDabaoLine(line);
+  }
+
+  // Switch OFF (Dabao silent) on battery: sleep instead of running BLE.
+  if (millis() - lastDabaoByte >= SLEEP_AFTER_SILENT_MS && !HWCDC::isPlugged()) {
+    logLine("Dabao silent: TAG switched off, XIAO sleeping");
+    delay(50);
+    sleepUntilDabao();
+  }
 
   while (Serial.available())
     if (addByte((char)Serial.read(), fromUsb, line)) handleGatewayLine(line, "usb");
 
+  // Rest here until the gateway sends something over BLE, for at most one
+  // 1 ms tick, instead of spinning: the CPU idles between bytes and runs
+  // much cooler. BLE data wakes it at once; UART bytes wait in the driver's
+  // buffer, so a line from the Dabao or USB is at most 1 ms later.
   BleChunk ch;
-  while (xQueueReceive(bleInQueue, &ch, 0) == pdTRUE)
+  TickType_t wait = (Serial1.available() || Serial.available()) ? 0 : 1;
+  while (xQueueReceive(bleInQueue, &ch, wait) == pdTRUE) {
+    wait = 0;
     for (uint8_t i = 0; i < ch.len; i++)
       if (addByte(ch.data[i], fromBle, line)) handleGatewayLine(line, "ble");
+  }
 
   if (bleJustConnected) {
     bleJustConnected = false;

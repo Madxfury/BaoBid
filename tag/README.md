@@ -103,6 +103,7 @@ Gateway -> TAG (the XIAO forwards these to the Dabao):
 | `ADDR` | answered with the `ADDR` line |
 | `PAY <lot> <amount> <nonce> <gas> <maxFeeWei> <tipWei>` | the lot this TAG won can be paid; the TAG asks for a BID press (refused with `ERR pay ...` if it did not win that lot at that price, or the gas is over its limits) |
 | `PAID <lot> ok\|fail` | the payment landed on Sepolia, or failed |
+| `CLAIM <nonce> <limit> <name>` | someone asks to own this TAG (tap-to-claim, only with no lot open): the TAG shows the name and limit and asks for a BID press within 30 s. `name` is 1 to 12 of `A-Z a-z 0-9 . _ -`; `limit` is the most it may bid, 100 to 50000 units; `name` `-` with limit 0 releases the TAG; `nonce` must be above the last claim's, so an old claim can't be replayed |
 
 XIAO -> Dabao: `NAME <text>` (e.g. `NAME TAG 1`), every 2 s and whenever the Dabao boots.
 
@@ -111,9 +112,11 @@ TAG -> gateway (from the Dabao; on USB each is prefixed `D> `, the XIAO's own me
 | Line | Meaning |
 | --- | --- |
 | `BOOT baobid-tag <version>` | Dabao app started |
-| `ADDR <0x address> new=<0/1> sign=<ms> cap=<units>` | the TAG's wallet, at boot and on `ADDR`; `new=1` when this boot made the key |
+| `ADDR <0x address> new=<0/1> sign=<ms> cap=<units> limit=<units> owner=<name\|-> claim=<nonce>` | the TAG's wallet, at boot, on `ADDR` and after a claim; `new=1` when this boot made the key; `limit` = the most it will bid (the owner's limit, or the cap), `owner` = who claimed it |
 | `BID <lot> <amount> <nonce> <sig>` | BID pressed; `amount` = price + step; nonce counts bids since boot; `sig` = 128 hex digits, `r \|\| s` over the EIP-712 bid digest |
 | `PAYTX <lot> <nonce> <sig>` | BID pressed on the pay screen: `r \|\| s` over the EIP-1559 payment transaction described by `PAY` |
+| `CLAIMED <nonce> <limit> <sig> <name>` | BID pressed on the claim screen: `r \|\| s` over the EIP-712 digest of `Claim(string name, uint256 limitWei, uint256 nonce)` (same domain as bids, `limitWei` = limit x 10^12, `name` "" for a release). The owner, limit and nonce are saved in RRAM next to the key, so they survive power-off and reflashing |
+| `CLAIMNO <nonce> timeout\|lot` | the claim was not signed: nobody pressed BID in 30 s, or a lot opened first |
 | `HB <s> st=<state> lot=<lot> price=<n> lead=<0/1> left=<s> btn=<n> bad=<n> i2c=<kHz> loop=<ms> tick=<n> held=<0/1> pin=<0/1> runs=<n> rdrop=<n> pay=<0-4>` | heartbeat every 2 s; `runs` = times the BID pin went low since boot; `pay` = none, asked, signed, paid, failed |
 | `BTN <n> st=<state> lead=<0/1> lag=<ms>` | BID pressed: state at the press, ms from press to handling |
 | `RUN <ms> c=<0/1> h=<0/1>` | diagnostics: the BID pin was low for `ms`; `c=1` it counted as a press; `h=1` it began while the previous press was still being released (contact bounce) |
@@ -126,14 +129,34 @@ TAG -> gateway (from the Dabao; on USB each is prefixed `D> `, the XIAO's own me
 
 | State | OLED | LED |
 | --- | --- | --- |
-| idle | WAITING for the next lot, the wallet address (Sepolia) | short blink every 2 s |
+| idle | WAITING for the next lot, the wallet address (Sepolia); once claimed, the owner's name and bid limit | short blink every 2 s |
+| claim | `Claim this TAG?`, the name and limit asked for, `>> Press BID: sign <<` and a 30 s bar; after the press, `Hello, <name>` | |
 | open, can bid | title, big price, `BID = <next>` and its value in ETH | blinks 2x a second |
 | open, leading | title, big price, YOU LEAD | solid |
 | pending | `Bidding <amount>...` | fast flicker |
 | won | YOU WON, title, price in units and ETH, payment status | solid; blinks while `>> Press BID to PAY` is shown |
 | lost | SOLD to another at price | off |
 
-The BID button (PB4, internal pull-up, Schmitt trigger on) is sampled every 1 ms by a Timer0 interrupt: a press counts after 2 ms low. Release uses an integrator: each high sample counts down from 30, each low sample counts back up, and the button is released at zero, so contact bounce never counts as a second press. At start-up the firmware clears the IOX BIOSEL register (0x5012F200), which would otherwise let the BIO co-processor override GPIO pins; this firmware uses no BIO. The LED is on whenever the chip sees the BID pin low and flashes for 150 ms on every counted press, so a press that does not light the LED never reached the chip. During a lot the bottom left of the screen shows `press <n>`, the presses counted since boot; on the WAITING screen it shows `BID pin low: <n>`. Measured on TAG 1: presses handled within 1 ms, gateway messages on the TAG within 12 ms. The OLED runs at 400 kHz I2C (100 kHz fallback) and only changed rows are sent; `loop=` in the heartbeat is the longest main-loop pass in ms. The LED is solid while BID is held. "NO LINK" shows if nothing arrives from the XIAO for 5 s. With a countdown, the bottom right shows `m:ss left`, then `closing...` at zero until the gateway sends CLOSE. A bid with no answer in 5 s is dropped and can be tried again.
+The BID button (PB4, internal pull-up, Schmitt trigger on) is sampled every 1 ms by a Timer0 interrupt: a press counts after 2 ms low. Release uses an integrator: each high sample counts down from 30, each low sample counts back up, and the button is released at zero, so contact bounce never counts as a second press. At start-up the firmware clears the IOX BIOSEL register (0x5012F200), which would otherwise let the BIO co-processor override GPIO pins; this firmware uses no BIO. The LED is on whenever the chip sees the BID pin low and flashes for 150 ms on every counted press, so a press that does not light the LED never reached the chip. Measured on TAG 1: presses handled within 1 ms, gateway messages on the TAG within 12 ms. `loop=` in the heartbeat is the longest main-loop pass in ms. The LED is solid while BID is held. "NO LINK" shows if nothing arrives from the XIAO for 5 s. A bid with no answer in 5 s is dropped and can be tried again.
+
+### Screens
+
+Every screen and animation is in `dabao/screen/`: `gfx.c` is the drawing engine (canvas, 5x7 font with sharp 2x and smoothed 3x sizes, the spinning Ethereum mark, effects and the switch-on intro), shared byte for byte with the gateway; `screen.c` draws the TAG's screens from the state `main.c` hands it. Both are plain C, so `dabao/preview/` renders the same code on a Mac:
+
+```sh
+cc -O2 -o preview tag/dabao/preview/preview.c
+python3 tag/dabao/preview/make_gifs.py ./preview docs/screens     # needs Pillow
+```
+
+![TAG switch-on](../docs/screens/tag-boot.gif) ![TAG bidding](../docs/screens/tag-bid.gif) ![TAG won and paid](../docs/screens/tag-won.gif)
+
+### Tap to claim
+
+Each TAG has an NFC sticker that holds only a web address, `https://baobid.vercel.app/tags/1` (or `/tags/2`). Nothing secret is on it. Tapping it with a phone opens the TAG's page, where anyone can ask to own the TAG: a name and the most it may bid at once. The request goes to the auctioneer's laptop (`tools/auctioneer.py --site ...`), through the gateway, to the TAG, which shows it on its own screen. Only a BID press makes the Dabao sign it, with the same on-chip key it bids with. The chip then keeps the owner and limit in RRAM, greets the owner by name at switch-on, and refuses to sign any bid above the limit. The website shows an owner only when the signature recovers to the TAG's wallet registered on Sepolia. Releasing a TAG works the same way, with an empty name.
+
+![TAG claimed by tapping its NFC sticker](../docs/screens/tag-claim.gif) ![a claimed TAG bidding up to its limit](../docs/screens/tag-owner.gif)
+
+The OLED runs at 400 kHz I2C (100 kHz fallback). Frames are drawn every 33 ms while something moves, and only the changed columns of each 8-pixel row are sent, so a press is still answered first. Every amount on screen comes from the firmware's own state, the same numbers the chip signs.
 
 ## Status
 
@@ -145,4 +168,6 @@ The BID button (PB4, internal pull-up, Schmitt trigger on) is sampled every 1 ms
 - Known: every XIAO reboot prints its ROM boot text on D6 (GPIO21 is the ESP32-C3 boot log pin), so the Dabao counts ~14 `bad` lines per XIAO reset. Harmless.
 - Step 4, wallet (Dabao firmware 8, 2026-12-12): TAG 1 wallet `0xDa75F8c9C17605C481Db954EE722601D24683B3C`, TAG 2 wallet `0xAF5feA571e53d2C3406d5357A6dA1bc441100289`, both made on the chip; `wallet_check.py` PASS on both (a signed bid recovers to the TAG's address, low s, the same signature does not fit another amount). One signature takes 6 to 7 ms.
 - Step 5, payment (Dabao firmware 9, 2026-12-12): `settle.py paytest` PASS on both TAGs: each won a lot and paid 0.002 ETH from its own wallet on Sepolia ([TAG 2](https://sepolia.etherscan.io/tx/0xfd3217ec7aaad1c78b79b6a94b400544961a5433b04103c0f7b3d8a27c40b537), [TAG 1](https://sepolia.etherscan.io/tx/0x843eddc0fdaeb8ddf005004782470f4364cf730fc429ab884e8e0c00c300ad1a)). Both wallets kept their address through the reflash (`new=0`).
+- Dabao firmware 10 and the cool-running XIAO (2026-12-12): animated screens (above), flashed on both TAGs. The slide switch only cuts the Dabao and its screen, so the XIAO used to keep Bluetooth running on the battery with the switch OFF; now, on battery, it deep-sleeps once the Dabao has been silent for 10 s and wakes every second to check for it (USB attached: it never sleeps, so flashing still works). Live lot 13 with both TAGs: 5 presses, 5 bids, 5 accepted, YOU LEAD on the TAG 21 to 34 ms after each bid, sold to TAG 1 at 1500, which paid 0.0015 ETH from its own wallet ([closeLot](https://sepolia.etherscan.io/tx/0x4fe37d9e77500dcf1a4feecd033de7107c22a223710070f4e191944b4d0a63da), [pay](https://sepolia.etherscan.io/tx/0x7074d90c5d2069c2f212f9a8f64a820eecfd0c3fea6e302dde5f0dd2e856dc62)).
+- Dabao firmware 11, tap-to-claim (2026-12-12): flashed on TAG 1 (TAG 2 next). Live claim from the laptop: one BID press, the chip signed `Claim("Sanskar", 0.01 ETH, nonce)` and the signature recovers to TAG 1's own wallet; the owner and limit are kept on the chip, and reflashing kept the same wallet.
 - Not yet: the gateway's messages to the TAG are not authenticated, so someone in Bluetooth range could show a wrong price on a TAG's screen. They still cannot make it sign more than its screen shows, pay more than it won, or pay anyone but the contract.
