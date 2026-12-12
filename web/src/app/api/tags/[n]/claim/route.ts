@@ -24,14 +24,14 @@ export async function POST(req: Request, ctx: RouteContext<"/api/tags/[n]/claim"
   if (!release && !(Number.isInteger(limit) && limit >= LIMIT_MIN && limit <= LIMIT_MAX)) {
     return Response.json({ error: "The limit must be between 0.0001 and 0.05 ETH." }, { status: 400 });
   }
-  if (release && !(await getOwner(n))?.name) return Response.json({ error: "Nobody owns this TAG." }, { status: 409 });
+  if (release && !(await getOwner(n))) return Response.json({ error: "Nobody owns this TAG." }, { status: 409 });
 
   const now = Date.now();
   const open = await getRequest(n);
   if (open && (open.status === "waiting" || open.status === "sent") && now - open.createdMs < REQUEST_TTL_MS) {
     return Response.json({ error: "This TAG is already answering another request. Try again in a minute." }, { status: 409 });
   }
-  const request: ClaimRequest = { tag: n, id: Math.floor(now / 1000), name, limit, createdMs: now, status: "waiting", updatedMs: now };
+  const request: ClaimRequest = { tag: n, id: Math.floor(now / 1000), release, name, limit, createdMs: now, status: "waiting", updatedMs: now };
   await setRequest(request);
   return Response.json(request, { status: 201 });
 }

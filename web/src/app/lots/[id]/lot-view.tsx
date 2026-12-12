@@ -4,7 +4,8 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { LotStatusPill } from "@/components/lot-status";
 import { buttonClass, LotTag, PageHeader, Panel, Skeleton, SourceBadge } from "@/components/ui";
-import { finalAmount, lotStatus, type ChainEvent } from "@/lib/chain";
+import { Digest } from "@/components/digest";
+import { finalAmount, lotStatus, payCalldataDigest, type ChainEvent } from "@/lib/chain";
 import { addressUrl, txUrl } from "@/lib/config";
 import { duration, formatEth, formatUnits, shortAddress, shortDateTime } from "@/lib/format";
 import { useNow, useSnapshot } from "@/lib/use-chain";
@@ -102,6 +103,8 @@ export function LotView({ id }: { id: string }) {
               <Step done={false} tone="paddle" title={`Waiting for TAG ${owedBy.tag} to pay`}>
                 TAG {owedBy.tag}&apos;s screen says &ldquo;Press BID to PAY&rdquo;.{" "}
                 {now === null ? null : <>Time left: <strong className="tabular text-ink">{duration(lot.payByMs - now)}</strong>.</>}
+                <span className="mt-2 block">Above the press bar, the TAG shows a check code for the payment it is about to sign. It should match this one:</span>
+                <Digest label="Calldata Digest" hex={payCalldataDigest(lot.id)} />
               </Step>
             )}
           </ol>

@@ -39,8 +39,9 @@ export default function Home() {
           <div className="min-w-0">
             <HeroHeadline />
             <p className="mt-6 max-w-xl text-lg text-ink-2 sm:text-xl">
-              Every BaoBid paddle is a hardware wallet. Its Dabao chip signs each bid with a key that never leaves it, and pays
-              for the lot it won on Ethereum Sepolia.
+              Bid without giving your name. The room, this site and the chain only ever see &ldquo;TAG 1&rdquo; and its wallet. Each
+              TAG is a hardware wallet: its Dabao chip makes its own key, signs each bid on its crypto engine, and pays for the lot
+              it won on Ethereum Sepolia.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
               <ButtonLink href="/lots" size="lg">
@@ -94,7 +95,8 @@ export default function Home() {
               ))}
             </dl>
             <p className="mt-5 text-sm text-ink-3">
-              Kept off chain: the live countdown and every bid that was outbid. The keys never leave the TAGs.
+              Kept off chain: the live countdown and every bid that was outbid. Never kept anywhere: who holds a TAG. The keys
+              never leave the TAGs.
             </p>
           </div>
           <RecentResults />

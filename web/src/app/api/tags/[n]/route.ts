@@ -1,7 +1,10 @@
 import { getOwner, getRequest, isTag } from "@/lib/claim-store";
 import { REQUEST_TTL_MS, type TagClaimState } from "@/lib/claims";
 
-/** Who owns the TAG (as the chip signed it) and any claim on its way to it. */
+/**
+ * Whether the TAG is claimed (as the chip signed it) and any claim on its
+ * way to it. Never a name: bidding is anonymous.
+ */
 export async function GET(_req: Request, ctx: RouteContext<"/api/tags/[n]">) {
   const n = Number((await ctx.params).n);
   if (!isTag(n)) return Response.json({ error: "no such TAG" }, { status: 404 });
@@ -10,6 +13,11 @@ export async function GET(_req: Request, ctx: RouteContext<"/api/tags/[n]">) {
     request.status = "failed";
     request.detail = "the auction room did not answer";
   }
-  const body: TagClaimState = { owner, request };
+  let pub: TagClaimState["request"] = null;
+  if (request) {
+    const { name: _name, ...rest } = request; // eslint-disable-line @typescript-eslint/no-unused-vars
+    pub = rest;
+  }
+  const body: TagClaimState = { owner, request: pub };
   return Response.json(body, { headers: { "Cache-Control": "no-store" } });
 }

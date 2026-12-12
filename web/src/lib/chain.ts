@@ -1,4 +1,4 @@
-import { createPublicClient, http, parseAbi, type Address, type Hash } from "viem";
+import { concat, createPublicClient, encodeFunctionData, http, keccak256, numberToHex, parseAbi, size, type Address, type Hash, type Hex } from "viem";
 import { sepolia } from "viem/chains";
 import { config } from "./config";
 
@@ -12,7 +12,15 @@ export const auctionAbi = parseAbi([
   "function payWindow() view returns (uint64)",
   "function seller() view returns (address)",
   "function operator() view returns (address)",
+  "function pay(uint256 lotId) payable",
 ]);
+
+/** ERC-8213 Calldata Digest of pay(lotId): keccak256(uint256(len(calldata)) || calldata).
+ *  The TAG shows it on its screen before the BID press that pays. */
+export function payCalldataDigest(lotId: bigint): Hex {
+  const data = encodeFunctionData({ abi: auctionAbi, functionName: "pay", args: [lotId] });
+  return keccak256(concat([numberToHex(size(data), { size: 32 }), data]));
+}
 
 export const client = createPublicClient({ chain: sepolia, transport: http(config.rpcUrl, { batch: true }) });
 
@@ -130,3 +138,22 @@ export function lotStatus(lot: LotRecord, nowMs: number): LotStatus {
 
 /** The amount the lot finally sold for: the runner-up's own bid if it was offered on. */
 export const finalAmount = (lot: LotRecord) => lot.paid?.amountWei ?? lot.offered?.amountWei ?? lot.closed.amountWei;
+
+/** The wallet a TAG registered with the contract (the latest registration wins), for the server's claim check. */
+export async function tagWallet(tag: number): Promise<Address | null> {
+  const latest = await client.getBlockNumber();
+  let wallet: Address | null = null;
+  for (let from = config.deployBlock; from <= latest; from += CHUNK) {
+    const to = from + CHUNK - 1n < latest ? from + CHUNK - 1n : latest;
+    const logs = await client.getContractEvents({
+      address: config.contract,
+      abi: auctionAbi,
+      eventName: "TagRegistered",
+      args: { tag },
+      fromBlock: from,
+      toBlock: to,
+    });
+    for (const log of logs) wallet = log.args.wallet ?? wallet;
+  }
+  return wallet;
+}

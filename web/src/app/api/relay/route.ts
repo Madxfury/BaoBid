@@ -1,6 +1,7 @@
 import { recoverMessageAddress, type Hex } from "viem";
 import { allRequests, getRequest, isTag, setOwner, setRequest, storeKind } from "@/lib/claim-store";
-import { REQUEST_TTL_MS, type RequestStatus } from "@/lib/claims";
+import { tagWallet } from "@/lib/chain";
+import { claimSignedBy, REQUEST_TTL_MS, type RequestStatus } from "@/lib/claims";
 import { config } from "@/lib/config";
 
 /*
@@ -35,7 +36,7 @@ export async function GET(req: Request) {
 
 const STATUSES: RequestStatus[] = ["sent", "signed", "declined", "busy", "failed"];
 
-/** { tag, id, status, detail?, claim?: { name, limit, nonce, sig } } */
+/** { tag, id, status, detail?, claim?: { name, limit, nonce, sig }, nonce? (with "sent": the claim's nonce) } */
 export async function POST(req: Request) {
   if (!(await allowed(req))) return Response.json({ error: "unauthorized" }, { status: 401 });
   const b = (await req.json()) as {
@@ -44,6 +45,7 @@ export async function POST(req: Request) {
     status: RequestStatus;
     detail?: string;
     claim?: { name: string; limit: number; nonce: number; sig: string };
+    nonce?: number | null;
   };
   if (!isTag(b.tag) || !STATUSES.includes(b.status)) return Response.json({ error: "bad report" }, { status: 400 });
   const r = await getRequest(b.tag);
@@ -53,10 +55,17 @@ export async function POST(req: Request) {
     if (!c || c.name !== r.name || c.limit !== r.limit || !/^[0-9a-f]{128}$/.test(c.sig) || !Number.isInteger(c.nonce)) {
       return Response.json({ error: "claim does not match the request" }, { status: 400 });
     }
-    await setOwner({ tag: b.tag, name: c.name, limit: c.limit, nonce: c.nonce, sig: c.sig, atMs: Date.now() });
+    // the chip's signature, checked against the TAG's wallet on Sepolia; then the name is dropped
+    const wallet = await tagWallet(b.tag);
+    if (!wallet || !(await claimSignedBy(c, wallet))) {
+      return Response.json({ error: "the signature does not match the TAG's wallet" }, { status: 400 });
+    }
+    await setOwner(b.tag, c.name ? { tag: b.tag, limit: c.limit, nonce: c.nonce, atMs: Date.now() } : null);
   }
+  if (b.status === "sent" && Number.isSafeInteger(b.nonce) && (b.nonce as number) > 0) r.nonce = b.nonce as number;
   r.status = b.status;
   r.detail = b.detail?.slice(0, 80);
+  if (b.status !== "sent") r.name = ""; // the TAG has answered: the name is not kept
   r.updatedMs = Date.now();
   await setRequest(r);
   return Response.json(r);
