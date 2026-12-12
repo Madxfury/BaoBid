@@ -1,8 +1,10 @@
 # BaoBid website
 
 The public face of BaoBid, at [baobid.vercel.app](https://baobid.vercel.app). Everything about lots and payments is
-read by your browser straight from the BaoBidAuction contract on Ethereum Sepolia, refreshed every 20 seconds. The only
-server part is the tap-to-claim relay (below).
+read by your browser straight from the BaoBidAuction contract on Ethereum Sepolia, refreshed every 20 seconds. If the
+first public RPC does not answer it tries a second one, and if the browser cannot reach either (some phone browsers and
+networks block them), `/api/snapshot` reads the same data on the server. The other server part is the tap-to-claim
+relay (below).
 
 | Page | What it shows |
 | --- | --- |
