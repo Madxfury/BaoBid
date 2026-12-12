@@ -103,6 +103,14 @@ class Gateway:
                     return m
         return None
 
+    def tag_state(self, tag):
+        """The TAG's latest link state from the gateway: searching, linking, linked, ready, off, or None."""
+        for _, text in reversed(self.lines):
+            m = re.match(rf"^GW TAG {tag} (\w+)$", text)
+            if m:
+                return m.group(1)
+        return None
+
     def wait_ready(self, timeout=30):
         """Wait until both TAGs are ready; returns the set of ready TAG numbers."""
         ready = set()
@@ -269,8 +277,17 @@ class Relay:
             print(f"website relay: could not report {status}: {e}")
 
 
+_held = set()
+
+
 def relay_once(gw, relay):
     for req in relay.pending():
+        if gw.tag_state(req["tag"]) != "ready":
+            # keep it waiting on the website until the TAG's link is up (the site gives up after 2 min)
+            if req["id"] not in _held:
+                _held.add(req["id"])
+                print(f"website: claim for TAG {req['tag']} waits until TAG {req['tag']} is READY")
+            continue
         what = "claim" if req["name"] else "release"
         print(f"website: {what} for TAG {req['tag']}, limit {req['limit']} units")
         relay.report(req, "sent")
