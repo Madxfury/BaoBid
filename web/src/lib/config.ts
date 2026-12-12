@@ -1,0 +1,17 @@
+/** Everything the site knows about the deployment. All of it is public. */
+export const config = {
+  chainId: 11155111,
+  chainName: "Sepolia",
+  rpcUrl: process.env.NEXT_PUBLIC_SEPOLIA_RPC ?? "https://ethereum-sepolia-rpc.publicnode.com",
+  contract: "0x202CbE1bD1c40774D0aDddDeBD436EBd257048eb" as const,
+  deployBlock: 12317459n,
+  deployTx: "0x2a63a7900699423d334c7b2ed8353c5614872410ab5e29185ac5837c3f5bd38c",
+  explorer: "https://sepolia.etherscan.io",
+  sourcify: "https://repo.sourcify.dev/11155111/0x202CbE1bD1c40774D0aDddDeBD436EBd257048eb",
+  repo: "https://github.com/Madxfury/BaoBid",
+  /** 1 auction price unit = 0.000001 ETH = 10^12 wei. */
+  unitWei: 1_000_000_000_000n,
+} as const;
+
+export const txUrl = (hash: string) => `${config.explorer}/tx/${hash}`;
+export const addressUrl = (address: string) => `${config.explorer}/address/${address}`;
