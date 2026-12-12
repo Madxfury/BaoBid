@@ -1,14 +1,14 @@
 import Link from "next/link";
 import { addressUrl, config } from "@/lib/config";
 import { shortAddress } from "@/lib/format";
-import { PaddleMark } from "./brand";
+import { BrandMark } from "./brand";
 
 export function SiteFooter() {
   return (
     <footer className="mt-24 border-t border-line">
       <div className="mx-auto grid w-full max-w-[76rem] gap-8 px-4 py-10 text-sm text-ink-2 sm:px-6 md:grid-cols-[1.4fr_1fr_1fr] lg:px-8">
         <div className="flex items-start gap-3">
-          <PaddleMark className="size-9 shrink-0" />
+          <BrandMark className="size-9 shrink-0" />
           <div className="max-w-sm">
             <p>
               BaoBid runs anonymous live auctions from hardware-wallet TAGs. Every hammer and every payment is a Sepolia
