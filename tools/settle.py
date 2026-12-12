@@ -23,6 +23,7 @@ from eth_account import Account
 from eth_account.messages import encode_typed_data
 from eth_account.typed_transactions import TypedTransaction
 from web3 import Web3
+from web3.exceptions import ContractLogicError
 
 from chain import CHAIN_ID, ETHERSCAN, KEYFILE, PINNED, RPC
 from contract_build import build
@@ -82,12 +83,31 @@ class Settler:
         evs = self.c.events.TagRegistered().get_logs(from_block=0, argument_filters={"tag": n})
         return evs[-1]["args"]["wallet"] if evs else None
 
+    def _fresh(self, fn, what, seconds=30):
+        """fn(), retried while the chain looks older than it is.
+
+        A public RPC endpoint spreads calls over several nodes, and one of them
+        can still be a block behind the transaction we just waited for. A gas
+        estimate there reverts (NoSuchLot right after the hammer, NotWinner
+        right after a runner-up offer), so retry for a while before giving up.
+        """
+        end = time.time() + seconds
+        while True:
+            try:
+                return fn()
+            except ContractLogicError as e:
+                if time.time() > end:
+                    raise
+                self.log(f"{what}: RPC node not caught up yet ({e.__class__.__name__}), retrying")
+                time.sleep(3)
+
     def _send_op(self, fn, what):
         w3 = self.w3
         base = w3.eth.get_block("latest")["baseFeePerGas"]
-        tx = fn.build_transaction({"from": self.op.address, "nonce": w3.eth.get_transaction_count(self.op.address, "pending"),
-                                   "maxPriorityFeePerGas": w3.to_wei(1.5, "gwei"), "maxFeePerGas": 2 * base + w3.to_wei(1.5, "gwei"),
-                                   "chainId": CHAIN_ID})
+        tx = self._fresh(lambda: fn.build_transaction({
+            "from": self.op.address, "nonce": w3.eth.get_transaction_count(self.op.address, "pending"),
+            "maxPriorityFeePerGas": w3.to_wei(1.5, "gwei"), "maxFeePerGas": 2 * base + w3.to_wei(1.5, "gwei"),
+            "chainId": CHAIN_ID}), what)
         h = w3.eth.send_raw_transaction(Account.sign_transaction(tx, self.op.key).raw_transaction)
         self.log(f"{what}: {ETHERSCAN}/tx/0x{h.hex().removeprefix('0x')}")
         rc = w3.eth.wait_for_transaction_receipt(h, timeout=300)
@@ -120,8 +140,9 @@ class Settler:
         """Nonce, gas and fees for the TAG's payment: the PAY line's numbers."""
         w3 = self.w3
         nonce = w3.eth.get_transaction_count(wallet, "pending")
-        gas = int(w3.eth.estimate_gas({"from": wallet, "to": PINNED, "value": amount * UNIT_WEI,
-                                       "data": "0xc290d691" + lot.to_bytes(32, "big").hex()}) * 1.3)
+        call = {"from": wallet, "to": PINNED, "value": amount * UNIT_WEI,
+                "data": "0xc290d691" + lot.to_bytes(32, "big").hex()}
+        gas = int(self._fresh(lambda: w3.eth.estimate_gas(call), "payment gas estimate") * 1.3)
         tip = w3.to_wei(1.5, "gwei")
         fee = 2 * w3.eth.get_block("latest")["baseFeePerGas"] + tip
         return nonce, gas, fee, tip
