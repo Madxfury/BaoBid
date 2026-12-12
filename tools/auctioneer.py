@@ -210,7 +210,8 @@ CLAIMS_LOG = os.path.expanduser("~/.baobid/claims.jsonl")
 
 
 def save_claim(c):
-    """Keep every signed claim on the laptop too, one JSON line each."""
+    """Keep a line for every signed claim on the laptop too: which TAG, its limit and nonce.
+    Never the name: bidding is anonymous, and the name is only for the TAG's own screen."""
     os.makedirs(os.path.dirname(CLAIMS_LOG), exist_ok=True)
     with open(CLAIMS_LOG, "a") as f:
         f.write(json.dumps({**c, "at": int(time.time())}) + "\n")
@@ -260,30 +261,32 @@ class Relay:
                 self.warned = True
             return []
 
-    def report(self, req, status, detail=None, claim=None):
+    def report(self, req, status, detail=None, claim=None, nonce=None):
         try:
-            self.call("POST", {"tag": req["tag"], "id": req["id"], "status": status, "detail": detail, "claim": claim})
+            self.call("POST", {"tag": req["tag"], "id": req["id"], "status": status, "detail": detail, "claim": claim,
+                               "nonce": nonce})
         except Exception as e:
             print(f"website relay: could not report {status}: {e}")
 
 
 def relay_once(gw, relay):
     for req in relay.pending():
-        who = req["name"] or "(release)"
-        print(f"website: claim for TAG {req['tag']} by {who}, limit {req['limit']} units")
+        what = "claim" if req["name"] else "release"
+        print(f"website: {what} for TAG {req['tag']}, limit {req['limit']} units")
         relay.report(req, "sent")
-        out = claim(gw, req["tag"], req["name"] or None, str(req["limit"] / 1e6))
+        out = claim(gw, req["tag"], req["name"] or None, str(req["limit"] / 1e6),
+                    on_sent=lambda nonce: relay.report(req, "sent", nonce=nonce))
         if isinstance(out, dict):
             relay.report(req, "signed", claim={k: out[k] for k in ("name", "limit", "nonce", "sig")})
         else:
             relay.report(req, "busy" if "busy" in out else "declined" if "BID" in out else "failed", detail=out)
 
 
-def claim(gw, tag, name, limit_eth):
+def claim(gw, tag, name, limit_eth, on_sent=None):
     """Ask TAG `tag` to be claimed by `name` with a per-bid limit (name None = release).
     The TAG shows the request and signs it only on a BID press; the signature is
     checked against the TAG's own wallet. Returns the CLAIMED fields, or None."""
-    from settle import claim_signer, UNIT_WEI
+    from settle import claim_signer, claim_digest, UNIT_WEI
     from decimal import Decimal
     limit = 0 if name is None else int(Decimal(limit_eth) * 10**18) // UNIT_WEI
     gw.send(f"{tag} ADDR", show=False)
@@ -295,7 +298,11 @@ def claim(gw, tag, name, limit_eth):
     nonce = max(int(time.time()), last + 1)
     word = name if name is not None else "-"
     gw.send(f"{tag} CLAIM {nonce} {limit} {word}", show=False)
-    print(f"TAG {tag}: {'claim by ' + name if name else 'release'} sent; press BID on TAG {tag} within 30 s")
+    print(f"TAG {tag}: {'claim' if name else 'release'} sent; press BID on TAG {tag} within 30 s")
+    d = claim_digest(name or '', limit, nonce)
+    print(f"TAG {tag}: its screen shows check {d[2:6]}…{d[-4:]} (EIP-712 Digest {d})")
+    if on_sent:
+        on_sent(nonce)
     m = gw.wait_for(rf"^{tag}< (CLAIMED {nonce} (\d+) ([0-9a-f]{{128}}) (\S+)|CLAIMNO {nonce} \w+|ERR \S+.*)$", 35)
     if not m or not m.group(1).startswith("CLAIMED"):
         why = m.group(1) if m else "no answer"
@@ -307,9 +314,9 @@ def claim(gw, tag, name, limit_eth):
     got = "" if got == "-" else got
     ok = wallet in claim_signer(got, lim, nonce, sig) and got == (name or "") and lim == limit
     print(f"TAG {tag}: {'PASS' if ok else 'FAIL'} claim signed by the TAG's wallet {wallet}: "
-          f"owner={got or '-'} limit={lim} units nonce={nonce}")
+          f"{'claimed' if got else 'released'} limit={lim} units nonce={nonce}")
     if ok:
-        save_claim({"tag": tag, "wallet": wallet, "name": got, "limit": lim, "nonce": nonce, "sig": sig})
+        save_claim({"tag": tag, "wallet": wallet, "claimed": bool(got), "limit": lim, "nonce": nonce})
         return {"tag": tag, "wallet": wallet, "name": got, "limit": lim, "nonce": nonce, "sig": sig}
     return "the signature did not match the TAG's wallet"
 
@@ -468,6 +475,9 @@ def settle(gw, lot, start, title, walk_away=False):
         gw.send(pay_line, show=False)
         gw.send(f"paynote TAG {n}: BID to pay", show=False)  # the gateway shows 21 characters
         say(f"TAG {n}: press BID to pay {amount / 1e6} ETH ({seconds} s)")
+        from settle import calldata_digest
+        d = calldata_digest(lot)
+        print(f"TAG {n}: its screen shows check {d[2:6]}…{d[-4:]} (Calldata Digest {d})")
         end, last_resend = time.time() + seconds, time.time()
         while time.time() < end:
             for t in gw.poll():

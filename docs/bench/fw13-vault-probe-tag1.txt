@@ -1,0 +1,22 @@
+# Firmware 13 probe on TAG 1, 2026-12-12 (night, IST), as the XIAO relayed it (repeated ADDR/CHIP lines folded)
+
+D> VAULTPROBE waiting for the XIAO
+D> VAULTPROBE waiting for the XIAO
+D> VAULTPROBE waiting for the XIAO
+D> VAULTPROBE waiting for the XIAO
+D> VAULTPROBE waiting for the XIAO
+D> VAULTPROBE waiting for the XIAO
+D> VAULTPROBE waiting for the XIAO
+D> VAULTPROBE waiting for the XIAO
+D> VAULTPROBE step bio
+D> VAULTPROBE step oled
+D> VAULTPROBE step irq
+D> BOOT baobid-tag 12
+D> VAULTPROBE step keccak
+D> VAULTPROBE step vault_open
+D> VAULTPROBE step owner
+D> ADDR 0xDa75F8c9C17605C481Db954EE722601D24683B3C new=0 sign=7 cap=50000 limit=10000 owner=Sanskar claim=1797077995
+D> CHIP keccak=hw checks=26/26 keccak_us=104/395 pke_sign_ms=7 bio=on mmu=vault
+D> VAULTPROBE app code reads the key page 0x60160000 now
+D> MMU: load page fault at 0x60160000, pc 0x6006e208, supervisor mode
+D> MMU: halted

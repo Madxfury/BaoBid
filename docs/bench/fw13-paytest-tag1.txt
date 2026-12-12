@@ -1,0 +1,31 @@
+# Firmware 13 (vault) on TAG 1: Sepolia pay test over the XIAO's USB, 2026-12-12 (night, IST) (tools/settle.py paytest)
+
+   laptop -> TAG  ADDR
+   TAG -> D> ADDR 0xDa75F8c9C17605C481Db954EE722601D24683B3C new=0 sign=7 cap=50000 limit=10000 owner=Sanskar claim=1797077995
+TAG wallet 0xDa75F8c9C17605C481Db954EE722601D24683B3C: 0.006970173495472703 Sepolia ETH
+   laptop -> TAG  IDLE
+   laptop -> TAG  LOT 797099481 1900 100 Pay test
+   laptop -> TAG  LEFT 797099481 600
+
+>>> Press BID on TAG 1 once to bid 2000 (0.002 ETH).
+
+   TAG -> D> CHIP keccak=hw checks=26/26 keccak_us=104/398 pke_sign_ms=7 bio=on mmu=vault
+   TAG -> D> ST open lot=797099481 price=1900 lead=0
+   TAG -> D> BID 797099481 2000 1 d64de88ced49e4f3a89821bef54ae07776ed42ff55be2451486c9b2b7c888a434e9aee10bb02bf4832cdebea0b24f77a51d7f58731ac66efb4b69ef3f7a92681
+   laptop -> TAG  ACK 797099481 2000
+   laptop -> TAG  CLOSE 797099481 WON 2000
+hammer: lot 797099481 closed on chain: https://sepolia.etherscan.io/tx/0x9e958642784f21b081149a9bffc758b6cc0061837ceb726cc0f063485a8cfc8c
+   laptop -> TAG  PAY 797099481 2000 5 75593 1500000026 1500000000
+
+>>> The TAG says Press BID to PAY. Press BID once to pay 0.002 ETH.
+
+   TAG -> D> BTN 1 st=open lead=0 lag=0
+   TAG -> D> ST pending lot=797099481 price=1900 lead=0
+   TAG -> D> ST open lot=797099481 price=2000 lead=1
+   TAG -> D> ST won lot=797099481 price=2000 lead=1
+   TAG -> D> PAYTX 797099481 5 94e38e19c8f7e3f041cb1800dd0a8cd977162d8ff135a303477aef3491ce1b8162ec295fbf50aeba604e9a30676cf0ff9e65449c76a58d3b797de1afd16600dc
+payment from the TAG's own wallet sent: https://sepolia.etherscan.io/tx/0xe7c9de603aaa22fd1bdf59b67c43880d192f6e064fd4ae4fd1bee13e27dab1dd
+   laptop -> TAG  PAID 797099481 ok
+
+PASS  TAG 1 paid 0.002 ETH for lot 797099481 from its own wallet; seller received 0.002 ETH; on chain paid=True
+      https://sepolia.etherscan.io/tx/0xe7c9de603aaa22fd1bdf59b67c43880d192f6e064fd4ae4fd1bee13e27dab1dd
