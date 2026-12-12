@@ -123,6 +123,7 @@ Known gap: Bluetooth messages from the gateway are not yet authenticated (see Ro
 | [`gateway/`](gateway) | gateway firmware (ESP32, Arduino): dual BLE central, auction rules, OLED, LEDs and sound |
 | [`contracts/`](contracts) | `BaoBidAuction.sol`, its deployment record and its exact compiler input |
 | [`tools/`](tools) | auctioneer console, Sepolia settlement, deploy tools, hardware tests and the CI test suites |
+| [`web/`](web) | the website (Next.js): every lot, payment and TAG wallet, read by the browser straight from Sepolia |
 
 Each folder has its own README with the wiring, the line protocol and test results.
 
@@ -138,6 +139,9 @@ tools/.venv/bin/python tools/contract_test.py     # contract on a local chain: 2
 
 # a live auction with payment: gateway on USB, both TAGs switched on
 tools/.venv/bin/python tools/auctioneer.py demo --seconds 60
+
+# the website, on http://localhost:3000
+cd web && npm ci && npm run dev
 ```
 
 Firmware: [`tag/README.md`](tag/README.md) (Dabao SDK + arduino-cli) and [`gateway/README.md`](gateway/README.md). CI builds all four firmware images on every push and publishes the TAG's signed UF2 with its SHA-256.
@@ -155,7 +159,7 @@ The TAG build is reproducible: CI, using the pinned SDK and toolchain, produces 
 
 - Authenticate gateway → TAG messages, so the screen itself cannot be spoofed.
 - Run the key and spending limits in an isolated Baochip MMU service, so the auction UI cannot touch the key.
-- Web view for the audience: live lots, bids and Etherscan links.
+- A live room on the website: bids as they happen, not only once a lot is on chain.
 
 ## Credits
 
