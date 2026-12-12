@@ -33,9 +33,16 @@ int main(void) {
         if (!strcmp(cmd, "k")) { int n = strcmp(arg, "-") ? unhex(arg, buf) : 0; keccak256(buf, n, out); put(out, 32); }
         else if (!strcmp(cmd, "a")) { unhex(arg, buf); uint8_t a[20]; eth_address(buf, a); eth_address_text(a, txt); printf("%s\n", txt); }
         else if (!strcmp(cmd, "b")) { unsigned lot, amt; sscanf(arg, "%u,%u", &lot, &amt); eth_bid_digest(lot, amt, out); put(out, 32); }
-        else if (!strcmp(cmd, "c")) { char name[64] = ""; unsigned lim, no; char *c1 = strchr(arg, ','); *c1 = 0;
-            if (strcmp(arg, "-")) strcpy(name, arg); sscanf(c1 + 1, "%u,%u", &lim, &no);
-            eth_claim_digest(name, lim, no, out); put(out, 32); }
+        else if (!strcmp(cmd, "c")) {
+            char name[64] = "";
+            unsigned lim = 0, no = 0;
+            char *c1 = strchr(arg, ',');
+            *c1 = 0;
+            if (strcmp(arg, "-")) strcpy(name, arg);
+            sscanf(c1 + 1, "%u,%u", &lim, &no);
+            eth_claim_digest(name, lim, no, out);
+            put(out, 32);
+        }
         else if (!strcmp(cmd, "p")) { unsigned long long no, tip, fee, gas; unsigned lot, amt;
             sscanf(arg, "%llu,%llu,%llu,%llu,%u,%u", &no, &tip, &fee, &gas, &lot, &amt);
             eth_pay_tx_digest(no, tip, fee, gas, lot, amt, out); put(out, 32); }
