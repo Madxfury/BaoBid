@@ -19,7 +19,7 @@
 // (tools/fake_gateway.py uses it): Dabao lines are printed there with
 // "D> ", the XIAO's own messages with "X> ".
 //
-//   gateway -> XIAO -> Dabao   LOT / PRICE / LEFT / ACK / NAK / CLOSE / IDLE / PING / T / ADDR / PAY / PAID
+//   gateway -> XIAO -> Dabao   LOT / PRICE / LEFT / ACK / NAK / CLOSE / IDLE / PING / T / ADDR / PAY / PAID / CLAIM
 //   Dabao -> XIAO -> gateway   every Dabao line
 //
 // The XIAO forwards only those gateway commands, so nothing it sends can
@@ -185,7 +185,7 @@ void sendName() {
 }
 
 bool allowedToDabao(const String &line) {
-  static const char *const CMDS[] = { "LOT", "PRICE", "LEFT", "ACK", "NAK", "CLOSE", "IDLE", "PING", "T", "ADDR", "PAY", "PAID" };
+  static const char *const CMDS[] = { "LOT", "PRICE", "LEFT", "ACK", "NAK", "CLOSE", "IDLE", "PING", "T", "ADDR", "PAY", "PAID", "CLAIM" };
   int sp = line.indexOf(' ');
   String cmd = sp < 0 ? line : line.substring(0, sp);
   for (const char *c : CMDS)

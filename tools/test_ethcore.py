@@ -3,7 +3,7 @@
 
 The same C file that runs on the Dabao is compiled here with the host's C
 compiler and its answers are compared with eth-account / eth-utils:
-Keccak-256 (every length around the 136-byte block), the EIP-712 bid digest,
+Keccak-256 (every length around the 136-byte block), the EIP-712 bid and claim digests,
 addresses with EIP-55 checksums, the EIP-1559 payment transaction hash and
 low-s normalisation. Ends with PASS or FAIL.
 
@@ -33,6 +33,9 @@ int main(void) {
         if (!strcmp(cmd, "k")) { int n = strcmp(arg, "-") ? unhex(arg, buf) : 0; keccak256(buf, n, out); put(out, 32); }
         else if (!strcmp(cmd, "a")) { unhex(arg, buf); uint8_t a[20]; eth_address(buf, a); eth_address_text(a, txt); printf("%s\n", txt); }
         else if (!strcmp(cmd, "b")) { unsigned lot, amt; sscanf(arg, "%u,%u", &lot, &amt); eth_bid_digest(lot, amt, out); put(out, 32); }
+        else if (!strcmp(cmd, "c")) { char name[64] = ""; unsigned lim, no; char *c1 = strchr(arg, ','); *c1 = 0;
+            if (strcmp(arg, "-")) strcpy(name, arg); sscanf(c1 + 1, "%u,%u", &lim, &no);
+            eth_claim_digest(name, lim, no, out); put(out, 32); }
         else if (!strcmp(cmd, "p")) { unsigned long long no, tip, fee, gas; unsigned lot, amt;
             sscanf(arg, "%llu,%llu,%llu,%llu,%u,%u", &no, &tip, &fee, &gas, &lot, &amt);
             eth_pay_tx_digest(no, tip, fee, gas, lot, amt, out); put(out, 32); }
@@ -52,6 +55,18 @@ def bid_digest(lot, amount):
         "primaryType": "Bid",
         "domain": {"name": "BaoBid", "version": "1", "chainId": 11155111, "verifyingContract": CONTRACT},
         "message": {"lotId": lot, "amountWei": amount * 10**12}})
+    return keccak(b"\x19" + m.version + m.header + m.body).hex()
+
+
+def claim_digest(name, limit, nonce):
+    m = encode_typed_data(full_message={
+        "types": {"EIP712Domain": [{"name": "name", "type": "string"}, {"name": "version", "type": "string"},
+                                   {"name": "chainId", "type": "uint256"}, {"name": "verifyingContract", "type": "address"}],
+                  "Claim": [{"name": "name", "type": "string"}, {"name": "limitWei", "type": "uint256"},
+                            {"name": "nonce", "type": "uint256"}]},
+        "primaryType": "Claim",
+        "domain": {"name": "BaoBid", "version": "1", "chainId": 11155111, "verifyingContract": CONTRACT},
+        "message": {"name": name, "limitWei": limit * 10**12, "nonce": nonce}})
     return keccak(b"\x19" + m.version + m.header + m.body).hex()
 
 
@@ -81,6 +96,12 @@ def main():
         for lot, amt in [(0, 0), (1, 1), (7, 6300), (4294967295, 1000000000)] + \
                         [(rnd.getrandbits(32), rnd.randrange(1, 10**9)) for _ in range(50)]:
             cases.append((f"EIP-712 bid digest lot={lot} amount={amt}", f"b {lot},{amt}", bid_digest(lot, amt)))
+        names = ["", "Sanskar", "A", "Dana_99", "x.y-z", "ABCDEFGHIJKL"] + \
+                ["".join(rnd.choice("abcXYZ019._-") for _ in range(rnd.randrange(1, 13))) for _ in range(30)]
+        for name in names:
+            lim, no = rnd.randrange(0, 50001), rnd.getrandbits(32)
+            cases.append((f"EIP-712 claim digest name={name!r} limit={lim}", f"c {name or '-'},{lim},{no}",
+                          claim_digest(name, lim, no)))
         for v in [(0, 0, 1, 21000, 0, 1), (127, 1, 128, 55, 1, 1), (2**48 - 1, 200 * 10**9, 200 * 10**9, 400000, 4294967295, 50000)] + \
                  [(rnd.randrange(0, 10**6), rnd.randrange(0, 10**10), rnd.randrange(10**8, 2 * 10**11),
                    rnd.randrange(21000, 400001), rnd.getrandbits(32), rnd.randrange(1, 50001)) for _ in range(50)]:

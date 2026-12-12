@@ -20,6 +20,10 @@ void keccak256(const uint8_t *in, size_t len, uint8_t out[32]);
 /* EIP-712 digest of Bid(uint256 lotId,uint256 amountWei), domain
  * {name "BaoBid", version "1", chainId, verifyingContract}. */
 void eth_bid_digest(uint32_t lot, uint32_t amount_units, uint8_t out[32]);
+/* EIP-712 digest of Claim(string name,uint256 limitWei,uint256 nonce),
+ * same domain: "this TAG belongs to <name>, who lets it spend at most
+ * limitWei per bid". name "" releases the TAG. */
+void eth_claim_digest(const char *name, uint32_t limit_units, uint32_t nonce, uint8_t out[32]);
 /* Hash to sign for the EIP-1559 (type 2) Sepolia transaction that pays
  * for a lot from this TAG's wallet: to = the pinned contract, value =
  * amount_units * 1e12 wei, data = pay(lotId), empty access list. */

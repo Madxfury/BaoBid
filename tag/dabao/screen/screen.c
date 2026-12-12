@@ -35,6 +35,12 @@ struct scr_in {
     uint32_t    lot, price, step, my_bid;
     uint32_t    left_ms;     /* time left on the lot */
     uint32_t    total_ms;    /* length of the countdown; 0 = no countdown */
+    uint32_t    cap;         /* the most this TAG will bid: the owner's limit, or the hard cap */
+    const char *owner;       /* who claimed this TAG, or 0 */
+    uint32_t    owner_changed_at;   /* ms when a claim or release was just confirmed; 0 = not this boot */
+    bool        claim;       /* a claim is waiting for the BID press */
+    const char *claim_name;  /* "" = a release */
+    uint32_t    claim_limit, claim_left_ms;
 };
 
 /* ===================== what changed, and when ===================== */
@@ -99,14 +105,39 @@ static void draw_link(int x, int y, const struct scr_in *s, uint32_t now)
     }
 }
 
+/* An inverted bar with a call to press and chevrons running at both ends. */
+static void press_bar(int y, const char *label, uint32_t now)
+{
+    rect_fill(0, y - 2, 128, 13, true);
+    text_c(y + 1, label, 1, false);
+    int ph = (int)((now / 120u) % 6u);
+    for (int k = 0; k < 2; k++) {
+        int ax = 3 + ph + k * 4;
+        px_off(ax, y + 1); px_off(ax + 1, y + 2); px_off(ax + 2, y + 3); px_off(ax + 2, y + 4);
+        px_off(ax + 2, y + 5); px_off(ax + 1, y + 6); px_off(ax, y + 7);
+        int bx = 124 - ph - k * 4;
+        px_off(bx, y + 1); px_off(bx - 1, y + 2); px_off(bx - 2, y + 3); px_off(bx - 2, y + 4);
+        px_off(bx - 2, y + 5); px_off(bx - 1, y + 6); px_off(bx, y + 7);
+    }
+}
+
+/* The owner's name in the right-hand panel: big when it fits. */
+static void owner_big(int y, const char *n)
+{
+    if (slen(n) <= 6) text(51, y, n, 2, true);
+    else text(51, y + 4, n, 1, true);
+}
+
 static void idle_panel(const struct scr_in *s, uint32_t now)
 {
     char l[24];
-    text(51, 3, s->name, 2, true);
+    if (s->owner) owner_big(3, s->owner);
+    else text(51, 3, s->name, 2, true);
     text(51, 23, "waiting for", 1, true);
     text(51, 32, "a lot", 1, true);
     ellipsis(82, 38, now);
-    if (s->addr) { s_short_addr(l, s->addr); text(51, 44, l, 1, true); }
+    if (s->owner && s->addr) { l[0] = 0; s_cat(l, "limit "); s_eth(l, s->cap); text(51, 44, l, 1, true); }
+    else if (s->addr) { s_short_addr(l, s->addr); text(51, 44, l, 1, true); }
     else { l[0] = 0; s_cat(l, "WALLET ERR "); s_uint(l, (uint32_t)(s->wallet_err < 0 ? -s->wallet_err : s->wallet_err)); text(51, 44, l, 1, true); }
     draw_link(51, 54, s, now);
 }
@@ -121,7 +152,10 @@ static void boot_card(const struct scr_in *s, uint32_t t)
     text(51, 3, "BaoBid", 2, true);
     clip(48, 0, 128, 64);
     if (w < 1024) rect_fill(edge, 1, 2, 18, true);   /* the wiping bar */
-    if (t >= 350) text(51, 23, s->name, 1, true);
+    if (t >= 350) {
+        if (s->owner) { l[0] = 0; s_cat(l, "Hi "); s_cat(l, s->owner); text(51, 23, l, 1, true); }
+        else text(51, 23, s->name, 1, true);
+    }
     if (t >= 550) {
         if (s->addr) { text(51, 33, "key ok", 1, true); tick_mark(89, 35, prog(t, 550, 350)); }
         else text(51, 33, "no key", 1, true);
@@ -135,6 +169,62 @@ static void boot_card(const struct scr_in *s, uint32_t t)
 }
 
 #define HANDOVER_MS 700u
+#define WELCOME_MS 3000u
+
+/* Just claimed (or released): the new owner's name drops in letter by
+ * letter among sparkles, then the waiting panel slides back. */
+static void welcome_panel(const struct scr_in *s, uint32_t t, uint32_t now)
+{
+    char l[24];
+    if (!s->owner) {
+        text(51, 8, "released", 1, true);
+        text(51, 22, s->name, 2, true);
+        text(51, 42, "is free", 1, true);
+        tick_mark(96, 44, prog(t, 300, 400));
+        return;
+    }
+    text(51, 4, "Hello,", 1, true);
+    const char *n = s->owner;
+    int sc = slen(n) <= 6 ? 2 : 1, adv = 6 * sc, y0 = sc == 2 ? 16 : 20;
+    for (int i = 0; n[i]; i++) {
+        int k = ease_out(prog(t, 150u + (uint32_t)i * 70u, 320));
+        if (k <= 0) continue;
+        glyph(51 + i * adv, lerp(-14, y0, k), n[i], sc, true);
+    }
+    if (t > 900u) {
+        l[0] = 0; s_cat(l, "max "); s_eth(l, s->cap); s_cat(l, " ETH");
+        int c = (int)((t - 900u) / 30u);
+        if (c < slen(l)) l[c] = 0;
+        text(51, 38, l, 1, true);
+    }
+    if (t > 1500u) { text(51, 50, "signed", 1, true); tick_mark(90, 52, prog(t, 1500, 400)); }
+    sparkle(56, 34, now, 0);
+    sparkle(122, 12, now, 300);
+    sparkle(116, 36, now, 600);
+}
+
+/* Someone asked to own (or free) this TAG: what they get, and the press. */
+static bool draw_claim(const struct scr_in *s, uint32_t now)
+{
+    char l[32];
+    bool release = !s->claim_name || !s->claim_name[0];
+    rect_fill(0, 0, 128, 9, true);
+    text(2, 1, s->name, 1, false);
+    text_r(126, 1, release ? "RELEASE" : "CLAIM", 1, false);
+    text_c(12, release ? "Free this TAG?" : "Claim this TAG?", 1, true);
+    const char *big = release ? s->name : s->claim_name;
+    if (slen(big) <= 10) text_c(22, big, 2, true);
+    else text_c(26, big, 1, true);
+    l[0] = 0;
+    if (release) { s_cat(l, "owner "); s_cat(l, s->owner ? s->owner : "-"); }
+    else { s_cat(l, "limit "); s_eth(l, s->claim_limit); s_cat(l, " ETH a bid"); }
+    text_c(39, l, 1, true);
+    press_bar(51, "Press BID: sign", now);
+    int w = (int)((uint64_t)s->claim_left_ms * 128u / 30000u);
+    rect_fill(0, 63, w, 1, true);
+    return true;
+}
+
 
 static bool draw_idle(const struct scr_in *s, uint32_t now)
 {
@@ -146,9 +236,23 @@ static bool draw_idle(const struct scr_in *s, uint32_t now)
     g_fade = k * 16 / 1024;
     starfield(now, 0, 46);
     g_fade = keep;
-    diamond(idle_yaw(now), 22, 32, 21);
+    uint32_t wt = s->owner_changed_at && now - s->owner_changed_at < WELCOME_MS + HANDOVER_MS
+                  ? now - s->owner_changed_at : 0xFFFFFFFFu;
+    int extra = wt < WELCOME_MS ? ease_out(prog(wt, 0, 1600)) * 256 / 1024 : 0;   /* one quick turn */
+    diamond(idle_yaw(now) + extra, 22, 32, 21);
     rect_fill(47, 0, 81, 64, false);
-    if (k < 1024) {
+    if (wt < WELCOME_MS) {
+        welcome_panel(s, wt, now);
+    } else if (wt != 0xFFFFFFFFu) {                 /* welcome slides up, waiting panel rises */
+        int h = ease_in_out(prog(wt, WELCOME_MS, HANDOVER_MS));
+        clip(48, 0, 128, 64);
+        g_oy = -(h * 64 / 1024);
+        welcome_panel(s, WELCOME_MS, now);
+        g_oy = 64 - h * 64 / 1024;
+        idle_panel(s, now);
+        g_oy = 0;
+        unclip();
+    } else if (k < 1024) {
         clip(48, 0, 128, 64);
         g_oy = -(k * 64 / 1024);
         boot_card(s, 10000u);
@@ -213,7 +317,7 @@ static void draw_header(const struct scr_in *s, const char *right)
 {
     char l[24] = "LOT ";
     rect_fill(0, 0, 128, 9, true);
-    text(2, 1, s->name, 1, false);
+    text(2, 1, s->owner ? s->owner : s->name, 1, false);
     s_uint(l, s->lot);
     if (right) { s_cat(l, " "); s_cat(l, right); }
     text_r(126, 1, l, 1, false);
@@ -274,7 +378,8 @@ static bool draw_bidding(const struct scr_in *s, uint32_t now)
         sparkle(24, y + 7, now, 600);
         sparkle(104, y, now, 450);
     } else if (s->over_cap) {
-        text_c(y, "over the 0.05 ETH cap", 1, true);
+        l[0] = 0; s_cat(l, "over limit "); s_eth(l, s->cap); s_cat(l, " ETH");
+        text_c(y, l, 1, true);
     } else {
         l[0] = 0; s_cat(l, "BID "); s_uint(l, s->price + s->step); s_cat(l, " = ");
         s_eth(l, s->price + s->step); s_cat(l, " ETH");
@@ -321,21 +426,9 @@ static bool draw_won(const struct scr_in *s, uint32_t now)
         return true;
     }
     switch (s->pay) {
-    case SCR_PAY_ASKED: {                             /* the call to press */
-        rect_fill(0, y - 2, 128, 13, true);
-        text_c(y + 1, "Press BID to PAY", 1, false);
-        int ph = (int)((now / 120u) % 6u);
-        for (int k = 0; k < 2; k++) {
-            int ax = 3 + ph + k * 4;
-            line(ax, y + 1, ax + 2, y + 4); line(ax + 2, y + 4, ax, y + 7);
-            px_off(ax, y + 1); px_off(ax + 1, y + 2); px_off(ax + 2, y + 3); px_off(ax + 2, y + 4);
-            px_off(ax + 2, y + 5); px_off(ax + 1, y + 6); px_off(ax, y + 7);
-            int bx = 124 - ph - k * 4;
-            px_off(bx, y + 1); px_off(bx - 1, y + 2); px_off(bx - 2, y + 3); px_off(bx - 2, y + 4);
-            px_off(bx - 2, y + 5); px_off(bx - 1, y + 6); px_off(bx, y + 7);
-        }
+    case SCR_PAY_ASKED:                               /* the call to press */
+        press_bar(y, "Press BID to PAY", now);
         break;
-    }
     case SCR_PAY_SENT: {                              /* blocks join a chain */
         text(4, y, "paying", 1, true);
         int n = (int)((pt / 220u) % 7u);
@@ -401,9 +494,10 @@ static bool screen_render(const struct scr_in *s, uint32_t now)
     canvas_clear();
     unclip();
     g_fade = 16;
+    if (s->claim) A.boot_done = true;            /* a claim never waits for the intro */
     if (!A.boot_done) return draw_boot(s, now);
     switch (s->mode) {
-    case SCR_IDLE:    return draw_idle(s, now);
+    case SCR_IDLE:    return s->claim ? draw_claim(s, now) : draw_idle(s, now);
     case SCR_OPEN:
     case SCR_PENDING: return draw_bidding(s, now);
     case SCR_WON:     return draw_won(s, now);

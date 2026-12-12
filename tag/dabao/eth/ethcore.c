@@ -70,33 +70,52 @@ static void u256_from_u32(uint8_t v[32], uint32_t x)
     v[28] = (uint8_t)(x >> 24); v[29] = (uint8_t)(x >> 16); v[30] = (uint8_t)(x >> 8); v[31] = (uint8_t)x;
 }
 
-void eth_bid_digest(uint32_t lot, uint32_t amount_units, uint8_t out[32])
+/* EIP-712 domain {name "BaoBid", version "1", chainId, verifyingContract} */
+static void eth_domain(uint8_t dom[32])
 {
     static const uint8_t contract[20] = ETH_CONTRACT;
-    uint8_t buf[5 * 32], h[32];
-
-    /* domain separator */
+    uint8_t buf[5 * 32];
     kstr("EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)", buf);
     kstr("BaoBid", buf + 32);
     kstr("1", buf + 64);
     u256_from_u32(buf + 96, ETH_CHAIN_ID);
     for (int i = 0; i < 12; i++) buf[128 + i] = 0;
     for (int i = 0; i < 20; i++) buf[140 + i] = contract[i];
-    uint8_t dom[32];
     keccak256(buf, 160, dom);
+}
 
-    /* struct hash */
+static void eth_typed(const uint8_t struct_hash[32], uint8_t out[32])
+{
+    uint8_t dom[32], m[66];
+    eth_domain(dom);
+    m[0] = 0x19; m[1] = 0x01;
+    for (int i = 0; i < 32; i++) { m[2 + i] = dom[i]; m[34 + i] = struct_hash[i]; }
+    keccak256(m, 66, out);
+}
+
+void eth_bid_digest(uint32_t lot, uint32_t amount_units, uint8_t out[32])
+{
+    uint8_t buf[3 * 32], h[32];
     kstr("Bid(uint256 lotId,uint256 amountWei)", buf);
     u256_from_u32(buf + 32, lot);
     u256_from_u32(buf + 64, amount_units);
     u256_mul_small(buf + 64, ETH_UNIT_WEI_E6);
     u256_mul_small(buf + 64, ETH_UNIT_WEI_E6);
     keccak256(buf, 96, h);
+    eth_typed(h, out);
+}
 
-    uint8_t m[66];
-    m[0] = 0x19; m[1] = 0x01;
-    for (int i = 0; i < 32; i++) { m[2 + i] = dom[i]; m[34 + i] = h[i]; }
-    keccak256(m, 66, out);
+void eth_claim_digest(const char *name, uint32_t limit_units, uint32_t nonce, uint8_t out[32])
+{
+    uint8_t buf[4 * 32], h[32];
+    kstr("Claim(string name,uint256 limitWei,uint256 nonce)", buf);
+    kstr(name, buf + 32);
+    u256_from_u32(buf + 64, limit_units);
+    u256_mul_small(buf + 64, ETH_UNIT_WEI_E6);
+    u256_mul_small(buf + 64, ETH_UNIT_WEI_E6);
+    u256_from_u32(buf + 96, nonce);
+    keccak256(buf, 128, h);
+    eth_typed(h, out);
 }
 
 void eth_address(const uint8_t pub[64], uint8_t addr[20])

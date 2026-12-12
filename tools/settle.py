@@ -51,6 +51,25 @@ def bid_sig65(lot, amount, sig_hex, wallet):
     return None
 
 
+def claim_message(name, limit, nonce):
+    """EIP-712 Claim the TAG signs when someone claims it (name "" = released)."""
+    return encode_typed_data(full_message={
+        "types": {"EIP712Domain": [{"name": "name", "type": "string"}, {"name": "version", "type": "string"},
+                                   {"name": "chainId", "type": "uint256"}, {"name": "verifyingContract", "type": "address"}],
+                  "Claim": [{"name": "name", "type": "string"}, {"name": "limitWei", "type": "uint256"},
+                            {"name": "nonce", "type": "uint256"}]},
+        "primaryType": "Claim",
+        "domain": {"name": "BaoBid", "version": "1", "chainId": CHAIN_ID, "verifyingContract": PINNED},
+        "message": {"name": name, "limitWei": limit * UNIT_WEI, "nonce": nonce}})
+
+
+def claim_signer(name, limit, nonce, sig_hex):
+    """The two addresses r || s can recover to for this claim (v = 27, 28)."""
+    sig = bytes.fromhex(sig_hex)
+    r, s = int.from_bytes(sig[:32], "big"), int.from_bytes(sig[32:], "big")
+    return [Account.recover_message(claim_message(name, limit, nonce), vrs=(v, r, s)) for v in (27, 28)]
+
+
 def pay_tx(lot, amount, nonce, gas, fee, tip):
     return {"type": 2, "chainId": CHAIN_ID, "nonce": nonce, "maxPriorityFeePerGas": tip, "maxFeePerGas": fee,
             "gas": gas, "to": PINNED, "value": amount * UNIT_WEI,
