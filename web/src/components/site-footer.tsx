@@ -51,7 +51,7 @@ export function SiteFooter() {
             </a>
           </dd>
           <dt className="text-ink-3">Data</dt>
-          <dd>Read by your browser from Sepolia</dd>
+          <dd>Read live from Sepolia</dd>
         </dl>
       </div>
     </footer>

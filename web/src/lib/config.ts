@@ -3,6 +3,8 @@ export const config = {
   chainId: 11155111,
   chainName: "Sepolia",
   rpcUrl: process.env.NEXT_PUBLIC_SEPOLIA_RPC ?? "https://ethereum-sepolia-rpc.publicnode.com",
+  /** Tried when the first RPC does not answer (some phone browsers and networks block it). Both allow browser requests and full log ranges. */
+  rpcBackupUrl: "https://sepolia.gateway.tenderly.co",
   contract: "0x202CbE1bD1c40774D0aDddDeBD436EBd257048eb" as const,
   /** The contract's operator: the auctioneer's laptop. It also signs in to the tap-to-claim relay. */
   operator: "0x157d42B2F09E65b096E013A20dC199CD326d19da" as const,

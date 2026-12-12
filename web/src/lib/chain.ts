@@ -1,4 +1,4 @@
-import { concat, createPublicClient, encodeFunctionData, http, keccak256, numberToHex, parseAbi, size, type Address, type Hash, type Hex } from "viem";
+import { concat, createPublicClient, encodeFunctionData, fallback, http, keccak256, numberToHex, parseAbi, size, type Address, type Hash, type Hex } from "viem";
 import { sepolia } from "viem/chains";
 import { config } from "./config";
 
@@ -22,7 +22,13 @@ export function payCalldataDigest(lotId: bigint): Hex {
   return keccak256(concat([numberToHex(size(data), { size: 32 }), data]));
 }
 
-export const client = createPublicClient({ chain: sepolia, transport: http(config.rpcUrl, { batch: true }) });
+export const client = createPublicClient({
+  chain: sepolia,
+  transport: fallback([
+    http(config.rpcUrl, { batch: true, timeout: 5_000, retryCount: 0 }),
+    http(config.rpcBackupUrl, { batch: true, timeout: 8_000, retryCount: 1 }),
+  ]),
+});
 
 export type ChainEvent = { tag: number; wallet: Address; amountWei: bigint; tx: Hash; atMs: number };
 
@@ -61,7 +67,7 @@ async function allLogs(latest: bigint) {
   return logs;
 }
 
-/** Everything the site shows, read straight from Sepolia. No server of ours is involved. */
+/** Everything the site shows, read straight from Sepolia (by the browser, or by /api/snapshot when the browser cannot reach an RPC). */
 export async function readSnapshot(): Promise<Snapshot> {
   const latestBlock = await client.getBlockNumber();
   const logs = await allLogs(latestBlock);
@@ -156,4 +162,15 @@ export async function tagWallet(tag: number): Promise<Address | null> {
     for (const log of logs) wallet = log.args.wallet ?? wallet;
   }
   return wallet;
+}
+
+/* Snapshots cross the network as JSON: bigints travel as {"$big":"123"}. */
+export function snapshotToJson(s: Snapshot): string {
+  return JSON.stringify(s, (_k, v) => (typeof v === "bigint" ? { $big: v.toString() } : v));
+}
+
+export function snapshotFromJson(text: string): Snapshot {
+  return JSON.parse(text, (_k, v) =>
+    v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 1 && typeof v.$big === "string" ? BigInt(v.$big) : v,
+  );
 }
