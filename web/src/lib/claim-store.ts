@@ -1,36 +1,36 @@
 import type { ClaimRequest, SignedClaim } from "./claims";
+import { neon } from "@neondatabase/serverless";
 
 /*
- * Where claims wait and where signed ones are kept: a Redis database over
- * its REST API (Upstash, added to the Vercel project from its Storage tab,
- * which sets KV_REST_API_URL and KV_REST_API_TOKEN). Without one, as in
- * local development, a map in this server's memory stands in.
+ * Where claims wait and where signed ones are kept: BaoBid's own Postgres
+ * database on Neon (added from the Vercel project's Storage tab, which sets
+ * DATABASE_URL), reached over Neon's HTTP driver. One small key-value
+ * table. Without DATABASE_URL, as in local development, a map in this
+ * server's memory stands in.
  */
 
-const url = process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL;
-const token = process.env.KV_REST_API_TOKEN ?? process.env.UPSTASH_REDIS_REST_TOKEN;
+const url = process.env.DATABASE_URL;
+const sql = url ? neon(url) : null;
 
 const memory = (globalThis as unknown as { __baobidClaims?: Map<string, { v: string; until: number }> }).__baobidClaims ??
   new Map<string, { v: string; until: number }>();
 (globalThis as unknown as { __baobidClaims?: Map<string, { v: string; until: number }> }).__baobidClaims = memory;
 
-export const storeKind = url && token ? "redis" : "memory";
+export const storeKind = sql ? "postgres" : "memory";
 
-async function redis(cmd: (string | number)[]): Promise<unknown> {
-  const res = await fetch(url!, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify(cmd),
-    cache: "no-store",
-  });
-  if (!res.ok) throw new Error(`store ${res.status}`);
-  return ((await res.json()) as { result: unknown }).result;
+let ready: Promise<unknown> | null = null;
+function table() {
+  ready ??= sql!`CREATE TABLE IF NOT EXISTS baobid_kv (k text PRIMARY KEY, v text NOT NULL, until bigint NOT NULL DEFAULT 0)`;
+  return ready;
 }
 
 async function get<T>(key: string): Promise<T | null> {
-  let raw: string | null;
-  if (storeKind === "redis") raw = (await redis(["GET", key])) as string | null;
-  else {
+  let raw: string | null = null;
+  if (sql) {
+    await table();
+    const rows = (await sql`SELECT v FROM baobid_kv WHERE k = ${key} AND (until = 0 OR until > ${Date.now()})`) as { v: string }[];
+    raw = rows[0]?.v ?? null;
+  } else {
     const e = memory.get(key);
     raw = e && (e.until === 0 || e.until > Date.now()) ? e.v : null;
   }
@@ -39,8 +39,12 @@ async function get<T>(key: string): Promise<T | null> {
 
 async function set(key: string, value: unknown, ttlMs = 0): Promise<void> {
   const v = JSON.stringify(value);
-  if (storeKind === "redis") await redis(ttlMs ? ["SET", key, v, "PX", ttlMs] : ["SET", key, v]);
-  else memory.set(key, { v, until: ttlMs ? Date.now() + ttlMs : 0 });
+  const until = ttlMs ? Date.now() + ttlMs : 0;
+  if (sql) {
+    await table();
+    await sql`INSERT INTO baobid_kv (k, v, until) VALUES (${key}, ${v}, ${until})
+              ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v, until = EXCLUDED.until`;
+  } else memory.set(key, { v, until });
 }
 
 const TAGS = [1, 2];
