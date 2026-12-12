@@ -9,6 +9,16 @@ The gateway holds no keys and signs nothing. It passes each TAG's signed bids an
 | `baobid_gateway/` | gateway ESP32 | Arduino sketch, board "ESP32 Dev Module" (`esp32:esp32:esp32`), ESP32 core 3.3.12, no extra libraries |
 | `../tools/auctioneer.py` | laptop | auction console, `selftest` and `demo`; `demo` also settles the sold lot on Sepolia |
 | `../tools/gateway_link_test.py` | laptop | Bluetooth link check of both TAGs through the gateway |
+| `preview/` | Mac | renders the gateway's screens to GIFs from the same `gw_screen.h` |
+
+The screens are in `baobid_gateway/gw_screen.h`, drawn with `gfx.h`, a byte-for-byte copy of the TAG's `tag/dabao/screen/gfx.c` (`tools/check_gfx_copy.sh` checks it): the TAGs' switch-on intro, a lobby with both TAGs' live status, bidding with a rolling price and a countdown bar, and a gavel strike with fireworks at SOLD. The box's display window hides the panel's bottom rows, so nothing is drawn below row 58.
+
+```sh
+cc -O2 -o gwpreview gateway/preview/preview.c
+python3 tag/dabao/preview/make_gifs.py ./gwpreview docs/screens --prefix=gateway
+```
+
+![gateway switch-on and lobby](../docs/screens/gateway-boot.gif) ![gateway bidding](../docs/screens/gateway-bid.gif) ![gateway SOLD](../docs/screens/gateway-sold.gif)
 
 ## Hardware
 
@@ -146,4 +156,5 @@ Red also blinks briefly every 2 s while a TAG is not ready.
 - Gateway firmware 3 (2026-12-12): `award` and `paynote`; `selftest` PASS, 21 checks.
 - Live auction with payment (2026-12-12): lot 7, 60 s, both TAGs bidding by hand: 24 bids, all accepted, sold to TAG 2 at 3400. The hammer was on chain 5 s later ([closeLot](https://sepolia.etherscan.io/tx/0x8c89e02bf53217de5515e63e6f741282906892b9dfe42d0a3ef3eb23a2b53ca3)); one BID press on TAG 2 paid 0.0034 ETH from its own wallet ([pay](https://sepolia.etherscan.io/tx/0x519826953ccc4f9265cb6bc861ebccaf488b349fa8acdddeb96eed0047bebe39)).
 - Runner-up, live (2026-12-12): lot 11, both TAGs bidding, sold to TAG 2 at 1600; TAG 2 walked away (`--walk-away`). After the pay window the contract gave the lot to TAG 1 at its own signed bid of 1500 ([offerToRunnerUp](https://sepolia.etherscan.io/tx/0x6c48adb63c5628f9e5de408538ea7027eb58196cab7315598c51006d86f0bafd)), the gateway moved YOU WON to TAG 1, and one press paid 0.0015 ETH from TAG 1's wallet ([pay](https://sepolia.etherscan.io/tx/0x004770248c04b66e59934b150aff1963b0c23556dcc4c4e643ec27678c06e17b)).
+- Gateway firmware 4 (2026-12-12): the animated screens above, 30 frames a second with only changed columns sent. Live lot 13 with both TAGs: 5 bids, all accepted, sold to TAG 1 at 1500 and paid from its wallet.
 - Not yet: Bluetooth messages are not authenticated, so someone in range could pose as the gateway and show a wrong lot on a TAG. Bids and payments are still safe: each is signed on the TAG for exactly what its screen shows, and the contract checks every signature.

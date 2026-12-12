@@ -41,7 +41,7 @@
  *                                          EIP-1559 Sepolia transaction from this TAG's wallet
  *                                          to BaoBidAuction, value = amount * 1e12 wei,
  *                                          data = pay(lot), with the nonce, gas and fees of PAY
- *   out  BOOT baobid-tag 9
+ *   out  BOOT baobid-tag 10
  *   out  ADDR <0x address> new=<0/1> sign=<ms> cap=<units>   at boot and on ADDR
  *   out  BID <lot> <amount> <nonce> <sig>  only after a BID press; sig = 128 hex
  *                                          (r || s, low s) over the EIP-712 digest of
@@ -69,8 +69,9 @@
  * Build:  ln -sfn "$PWD/tag/dabao" "$DABAO_SDK/examples/baobid_tag"
  *         cd "$DABAO_SDK" && ./bao_flash.sh build baobid_tag
  *
- * The OLED driver grew out of the TAG's first hardware test (paddle_test);
- * the glyphs are the classic 5x7 ASCII font.
+ * Screens and animations live in screen/screen.c, which is plain C so the
+ * same code renders the previews in docs/screens (tag/dabao/preview).
+ * The OLED driver grew out of the TAG's first hardware test (paddle_test).
  */
 
 #include "bao.h"
@@ -86,7 +87,7 @@
 #include "eth/ethcore.c"
 #include "eth/wallet.c"
 
-#define FW_VERSION "9"
+#define FW_VERSION "10"
 
 #define LED_PORT   GPIO_PORT_B
 #define LED_PIN    1
@@ -103,7 +104,7 @@
 #define PRESS_TICKS      2u      /* low this many samples in a row = a press */
 #define RELEASE_TICKS    30u     /* high this many samples in a row = released */
 #define PRESS_FLASH_MS   150u    /* LED stays on this long after each press */
-#define DRAW_GAP_MS      30u     /* at most one OLED redraw per this long */
+#define DRAW_GAP_MS      33u     /* at most one OLED frame per this long (30 fps) */
 #define MAX_PRICE        1000000000u
 #define MAX_LEFT_S       86400u  /* longest countdown accepted: one day */
 #define SPEND_CAP        50000u  /* never sign a bid above this: 50000 units = 0.05 ETH */
@@ -174,36 +175,10 @@ static void link_send(const char *s)
 
 /* ===================== OLED (from paddle_test) ===================== */
 
-static const uint8_t font5x7[95][5] = {
-    {0x00,0x00,0x00,0x00,0x00},{0x00,0x00,0x5F,0x00,0x00},{0x00,0x07,0x00,0x07,0x00},{0x14,0x7F,0x14,0x7F,0x14},
-    {0x24,0x2A,0x7F,0x2A,0x12},{0x23,0x13,0x08,0x64,0x62},{0x36,0x49,0x55,0x22,0x50},{0x00,0x05,0x03,0x00,0x00},
-    {0x00,0x1C,0x22,0x41,0x00},{0x00,0x41,0x22,0x1C,0x00},{0x08,0x2A,0x1C,0x2A,0x08},{0x08,0x08,0x3E,0x08,0x08},
-    {0x00,0x50,0x30,0x00,0x00},{0x08,0x08,0x08,0x08,0x08},{0x00,0x60,0x60,0x00,0x00},{0x20,0x10,0x08,0x04,0x02},
-    {0x3E,0x51,0x49,0x45,0x3E},{0x00,0x42,0x7F,0x40,0x00},{0x42,0x61,0x51,0x49,0x46},{0x21,0x41,0x45,0x4B,0x31},
-    {0x18,0x14,0x12,0x7F,0x10},{0x27,0x45,0x45,0x45,0x39},{0x3C,0x4A,0x49,0x49,0x30},{0x01,0x71,0x09,0x05,0x03},
-    {0x36,0x49,0x49,0x49,0x36},{0x06,0x49,0x49,0x29,0x1E},{0x00,0x36,0x36,0x00,0x00},{0x00,0x56,0x36,0x00,0x00},
-    {0x08,0x14,0x22,0x41,0x00},{0x14,0x14,0x14,0x14,0x14},{0x00,0x41,0x22,0x14,0x08},{0x02,0x01,0x51,0x09,0x06},
-    {0x32,0x49,0x79,0x41,0x3E},{0x7E,0x11,0x11,0x11,0x7E},{0x7F,0x49,0x49,0x49,0x36},{0x3E,0x41,0x41,0x41,0x22},
-    {0x7F,0x41,0x41,0x22,0x1C},{0x7F,0x49,0x49,0x49,0x41},{0x7F,0x09,0x09,0x09,0x01},{0x3E,0x41,0x49,0x49,0x7A},
-    {0x7F,0x08,0x08,0x08,0x7F},{0x00,0x41,0x7F,0x41,0x00},{0x20,0x40,0x41,0x3F,0x01},{0x7F,0x08,0x14,0x22,0x41},
-    {0x7F,0x40,0x40,0x40,0x40},{0x7F,0x02,0x0C,0x02,0x7F},{0x7F,0x04,0x08,0x10,0x7F},{0x3E,0x41,0x41,0x41,0x3E},
-    {0x7F,0x09,0x09,0x09,0x06},{0x3E,0x41,0x51,0x21,0x5E},{0x7F,0x09,0x19,0x29,0x46},{0x46,0x49,0x49,0x49,0x31},
-    {0x01,0x01,0x7F,0x01,0x01},{0x3F,0x40,0x40,0x40,0x3F},{0x1F,0x20,0x40,0x20,0x1F},{0x3F,0x40,0x38,0x40,0x3F},
-    {0x63,0x14,0x08,0x14,0x63},{0x07,0x08,0x70,0x08,0x07},{0x61,0x51,0x49,0x45,0x43},{0x00,0x7F,0x41,0x41,0x00},
-    {0x02,0x04,0x08,0x10,0x20},{0x00,0x41,0x41,0x7F,0x00},{0x04,0x02,0x01,0x02,0x04},{0x40,0x40,0x40,0x40,0x40},
-    {0x00,0x01,0x02,0x04,0x00},{0x20,0x54,0x54,0x54,0x78},{0x7F,0x48,0x44,0x44,0x38},{0x38,0x44,0x44,0x44,0x20},
-    {0x38,0x44,0x44,0x48,0x7F},{0x38,0x54,0x54,0x54,0x18},{0x08,0x7E,0x09,0x01,0x02},{0x0C,0x52,0x52,0x52,0x3E},
-    {0x7F,0x08,0x04,0x04,0x78},{0x00,0x44,0x7D,0x40,0x00},{0x20,0x40,0x44,0x3D,0x00},{0x7F,0x10,0x28,0x44,0x00},
-    {0x00,0x41,0x7F,0x40,0x00},{0x7C,0x04,0x18,0x04,0x78},{0x7C,0x08,0x04,0x04,0x78},{0x38,0x44,0x44,0x44,0x38},
-    {0x7C,0x14,0x14,0x14,0x08},{0x08,0x14,0x14,0x18,0x7C},{0x7C,0x08,0x04,0x04,0x08},{0x48,0x54,0x54,0x54,0x20},
-    {0x04,0x3F,0x44,0x40,0x20},{0x3C,0x40,0x40,0x20,0x7C},{0x1C,0x20,0x40,0x20,0x1C},{0x3C,0x40,0x30,0x40,0x3C},
-    {0x44,0x28,0x10,0x28,0x44},{0x0C,0x50,0x50,0x50,0x3C},{0x44,0x64,0x54,0x4C,0x44},{0x00,0x08,0x36,0x41,0x00},
-    {0x00,0x00,0x7F,0x00,0x00},{0x00,0x41,0x36,0x08,0x00},{0x08,0x04,0x08,0x10,0x08},
-};
+#include "screen/screen.c"         /* fb[][], the font and every screen */
 
 static uint8_t oled_addr = 0;
 static uint32_t i2c_khz = 0;
-static uint8_t fb[8][128];
 static uint8_t fb_sent[8][128];        /* what the panel shows now */
 static bool    fb_sent_valid = false;
 
@@ -249,32 +224,32 @@ static void oled_init(void)
     oled_cmds(init, sizeof(init));
 }
 
-/* Send only the 8-pixel rows (pages) that changed since the last flush. */
+/* Send only what changed since the last flush: for each 8-pixel row
+ * (page), the span from its first to its last changed column. An
+ * animation that moves a few pixels costs a few bytes, not a whole frame,
+ * so the main loop stays quick to answer a press. */
 static void oled_flush(void)
 {
     if (!oled_addr) return;
     uint8_t buf[129];
     buf[0] = 0x40;
     for (int page = 0; page < 8; page++) {
-        bool same = fb_sent_valid;
-        for (int c = 0; same && c < 128; c++)
-            if (fb[page][c] != fb_sent[page][c]) same = false;
-        if (same) continue;
-        uint8_t pos[3] = {(uint8_t)(0xB0 | page), 0x00, 0x10};
-        oled_cmds(pos, 3);
-        for (int c = 0; c < 128; c++) {
-            buf[c + 1] = fb[page][c];
-            fb_sent[page][c] = fb[page][c];
+        int c0 = 0, c1 = 127;
+        if (fb_sent_valid) {
+            while (c0 < 128 && fb[page][c0] == fb_sent[page][c0]) c0++;
+            if (c0 == 128) continue;
+            while (fb[page][c1] == fb_sent[page][c1]) c1--;
         }
-        i2c_write_blocking(I2C_BUS, oled_addr, buf, sizeof(buf));
+        uint8_t pos[3] = {(uint8_t)(0xB0 | page), (uint8_t)(c0 & 0x0F), (uint8_t)(0x10 | (c0 >> 4))};
+        oled_cmds(pos, 3);
+        int n = c1 - c0 + 1;
+        for (int i = 0; i < n; i++) {
+            buf[i + 1] = fb[page][c0 + i];
+            fb_sent[page][c0 + i] = fb[page][c0 + i];
+        }
+        i2c_write_blocking(I2C_BUS, oled_addr, buf, (uint32_t)n + 1);
     }
     fb_sent_valid = true;
-}
-
-static void fb_clear(void)
-{
-    for (int p = 0; p < 8; p++)
-        for (int c = 0; c < 128; c++) fb[p][c] = 0;
 }
 
 static uint32_t str_len(const char *s)
@@ -282,51 +257,6 @@ static uint32_t str_len(const char *s)
     uint32_t n = 0;
     while (s[n]) n++;
     return n;
-}
-
-/* Small text: 21 characters on one of 8 rows, starting at pixel col. */
-static void fb_text_at(int row, int col, const char *s)
-{
-    for (; *s && col + 6 <= 128; s++) {
-        char ch = *s;
-        if (ch < 32 || ch > 126) ch = '?';
-        for (int i = 0; i < 5; i++) fb[row][col + i] = font5x7[ch - 32][i];
-        fb[row][col + 5] = 0;
-        col += 6;
-    }
-}
-
-static void fb_text(int row, const char *s) { fb_text_at(row, 0, s); }
-
-static void fb_text_right(int row, const char *s)
-{
-    int w = (int)str_len(s) * 6;
-    fb_text_at(row, w >= 128 ? 0 : 128 - w, s);
-}
-
-/* Big text: double size, 10 characters, uses rows row and row+1. */
-static void fb_big(int row, const char *s, bool center)
-{
-    int col = 0;
-    if (center) {
-        int w = (int)str_len(s) * 12;
-        col = w >= 128 ? 0 : (128 - w) / 2;
-    }
-    for (; *s && col + 12 <= 128; s++) {
-        char ch = *s;
-        if (ch < 32 || ch > 126) ch = '?';
-        for (int i = 0; i < 6; i++) {
-            uint8_t bits = (i < 5) ? font5x7[ch - 32][i] : 0;
-            uint16_t tall = 0;
-            for (int b = 0; b < 8; b++)
-                if (bits & (1u << b)) tall |= (uint16_t)(3u << (2 * b));
-            for (int d = 0; d < 2; d++) {
-                fb[row][col + 2 * i + d]     = (uint8_t)(tall & 0xFF);
-                fb[row + 1][col + 2 * i + d] = (uint8_t)(tall >> 8);
-            }
-        }
-        col += 12;
-    }
 }
 
 /* ===================== small string helpers ===================== */
@@ -493,6 +423,7 @@ static uint64_t notice_until;
 static uint32_t presses, bad_lines;
 static uint64_t last_rx_at;
 static uint64_t ends_at;              /* 0 = no countdown for this lot */
+static uint32_t lot_total_ms;         /* longest countdown seen for this lot, for the bar */
 static bool     dirty = true;
 /* paying for a lot this TAG won */
 enum pay_state { PAY_NONE, PAY_ASKED, PAY_SENT, PAY_DONE, PAY_FAILED };
@@ -501,21 +432,6 @@ static uint64_t pay_nonce, pay_gas, pay_fee, pay_tip;
 static int      wallet_rc = 1;        /* 1 = not started, 0 = ready, < 0 = error */
 static int      wallet_new;
 static uint32_t wallet_sign_ms;
-
-/* "0.0063" for 6300 units (1 unit = 0.000001 ETH) */
-static void cat_eth(char *dst, uint32_t units)
-{
-    char frac[8];
-    uint32_t f = units % 1000000u;
-    cat_uint(dst, units / 1000000u);
-    if (f == 0) return;
-    for (int i = 5; i >= 0; i--) { frac[i] = (char)('0' + f % 10u); f /= 10u; }
-    int n = 6;
-    while (n > 0 && frac[n - 1] == '0') n--;
-    frac[n] = 0;
-    cat(dst, ".");
-    cat(dst, frac);
-}
 
 static void send_addr(void)
 {
@@ -585,7 +501,7 @@ static void handle_line(char *line, uint64_t now)
             send_err("LOT");
             return;
         }
-        lot_id = id; price = pr; step = st; leading = false; ends_at = 0; pay_state = PAY_NONE;
+        lot_id = id; price = pr; step = st; leading = false; ends_at = 0; lot_total_ms = 0; pay_state = PAY_NONE;
         copy_max(lot_title, *p ? p : "(no title)", 42);
         state = ST_OPEN; dirty = true;
         return;
@@ -630,6 +546,7 @@ static void handle_line(char *line, uint64_t now)
         if (!parse_u32(next_word(&p), MAX_LEFT_S, &secs)) { send_err("LEFT"); return; }
         if (!ours || state == ST_WON || state == ST_LOST) return;
         ends_at = now + (uint64_t)secs * 1000u;
+        if (secs * 1000u > lot_total_ms) lot_total_ms = secs * 1000u;
         dirty = true;
         return;
     }
@@ -773,101 +690,31 @@ static uint32_t secs_left(uint64_t now)
     return (uint32_t)((ends_at - now + 999u) / 1000u);
 }
 
-static void draw(uint64_t now)
+/* Hand the state to screen.c and send what changed. Returns true while
+ * the screen is animating, so the main loop keeps drawing frames. */
+static bool draw(uint64_t now)
 {
-    char l[24];
-    bool link_ok = (now - last_rx_at) < LINK_LOST_MS;
-
-    fb_clear();
-    fb_text(0, tag_name);
-    if (state != ST_IDLE) {
-        l[0] = 0; cat(l, "LOT "); cat_uint(l, lot_id);
-        fb_text_right(0, l);
-    }
-
-    switch (state) {
-    case ST_IDLE:
-        fb_big(1, "WAITING", true);
-        fb_text(3, "  for the next lot");
-        if (wallet_rc == 0) {
-            const char *a = wallet_address_text();
-            char a1[22], a2[22];
-            fb_text(4, "Wallet (Sepolia):");
-            copy_max(a1, a, 21);
-            copy_max(a2, a + 21, 21);
-            fb_text(5, a1);
-            fb_text(6, a2);
-        } else {
-            l[0] = 0; cat(l, "WALLET ERROR "); cat_uint(l, (uint32_t)(-wallet_rc));
-            fb_text(5, l);
-        }
-        break;
-
-    case ST_OPEN:
-    case ST_PENDING: {
-        char t1[22], t2[22];
-        copy_max(t1, lot_title, 21);
-        copy_max(t2, str_len(lot_title) > 21 ? lot_title + 21 : "", 21);
-        fb_text(1, t1);
-        fb_text(2, t2);
-        l[0] = 0; cat_uint(l, price);
-        fb_big(3, l, true);
-        if (state == ST_PENDING) {
-            l[0] = 0; cat(l, "Bidding "); cat_uint(l, my_bid); cat(l, "...");
-            fb_text(5, l);
-        } else if (leading) {
-            fb_text(5, "   YOU LEAD");
-        } else {
-            l[0] = 0; cat(l, "BID = "); cat_uint(l, price + step);
-            fb_text(5, l);
-            l[0] = 0; cat(l, "    = "); cat_eth(l, price + step); cat(l, " ETH");
-            fb_text(6, l);
-        }
-        break;
-    }
-
-    case ST_WON:
-        fb_big(1, "YOU WON", true);
-        copy_max(l, lot_title, 21); fb_text(3, l);
-        l[0] = 0; cat(l, "for "); cat_uint(l, price); cat(l, " = "); cat_eth(l, price); cat(l, " ETH");
-        fb_text(4, l);
-        switch (pay_state) {
-        case PAY_ASKED:  fb_text(5, ">> Press BID to PAY"); break;
-        case PAY_SENT:   fb_text(5, "Paying on Sepolia..."); break;
-        case PAY_DONE:   fb_text(5, "PAID on Sepolia"); break;
-        case PAY_FAILED: fb_text(5, "Payment failed"); break;
-        default:         fb_text(5, "Waiting to pay..."); break;
-        }
-        break;
-
-    case ST_LOST:
-        fb_big(1, "SOLD", true);
-        copy_max(l, lot_title, 21); fb_text(4, l);
-        l[0] = 0; cat(l, "to another at "); cat_uint(l, price); fb_text(5, l);
-        break;
-    }
-
-    if (now < notice_until) fb_text(6, notice);
-    if (!link_ok) {
-        fb_text(7, "NO LINK");
-    } else if (state != ST_IDLE) {
-        l[0] = 0; cat(l, "press "); cat_uint(l, btn_presses_isr);
-        fb_text(7, l);
-    }
-    if ((state == ST_OPEN || state == ST_PENDING) && ends_at) {
-        uint32_t s = secs_left(now);
-        if (s == 0) {
-            fb_text_right(7, "closing...");
-        } else {
-            l[0] = 0;
-            cat_uint(l, s / 60u);
-            cat(l, (s % 60u) < 10u ? ":0" : ":");
-            cat_uint(l, s % 60u);
-            cat(l, " left");
-            fb_text_right(7, l);
-        }
-    }
+    static const uint8_t mode_of[] = { SCR_IDLE, SCR_OPEN, SCR_PENDING, SCR_WON, SCR_LOST };
+    struct scr_in in;
+    in.mode = mode_of[state];
+    in.pay = (uint8_t)pay_state;                     /* same order as enum scr_pay */
+    in.leading = leading;
+    in.link_ok = last_rx_at && (now - last_rx_at) < LINK_LOST_MS;
+    in.over_cap = price + step > SPEND_CAP;
+    in.name = tag_name;
+    in.addr = wallet_rc == 0 ? wallet_address_text() : 0;
+    in.wallet_err = wallet_rc;
+    in.title = lot_title;
+    in.notice = now < notice_until ? notice : 0;
+    in.lot = lot_id;
+    in.price = price;
+    in.step = step;
+    in.my_bid = my_bid;
+    in.left_ms = (ends_at && now < ends_at) ? (uint32_t)(ends_at - now) : 0;
+    in.total_ms = ends_at ? lot_total_ms : 0;
+    bool moving = screen_render(&in, (uint32_t)now);
     oled_flush();
+    return moving;
 }
 
 /* LED: solid while BID is held; otherwise
@@ -936,6 +783,7 @@ int main(void)
     uint64_t next_draw = 0;
     bool link_was_ok = false;
     uint32_t shown_left = 0;
+    bool animating = true;
     last_rx_at = 0;
 
     while (1) {
@@ -974,6 +822,7 @@ int main(void)
             enum tag_state st_at = state;
             bool lead_at = leading;
             on_bid_press(now);              /* the BID line goes out first */
+            screen_skip_intro();
             flash_until = now + PRESS_FLASH_MS;
             next_draw = 0;                  /* show the result of the press at once */
             char msg[64] = "BTN ";
@@ -1079,11 +928,12 @@ int main(void)
             link_send(hb);
         }
 
-        /* ---- OLED: as soon as something changed (changed rows only) ---- */
-        if (dirty && now >= next_draw) {
+        /* ---- OLED: as soon as something changed, and every frame while
+         *      an animation runs (only changed pixels are sent) ---- */
+        if ((dirty || animating) && now >= next_draw) {
             dirty = false;
             next_draw = now + DRAW_GAP_MS;
-            draw(now);
+            animating = draw(now);
         }
     }
 }

@@ -28,6 +28,14 @@ At a paddle auction, the auctioneer has to trust that the person who raised the 
 
 No phone, no browser wallet and no pop-ups: the paddle *is* the wallet.
 
+<div align="center">
+
+![TAG switch-on](docs/screens/tag-boot.gif) ![gateway SOLD](docs/screens/gateway-sold.gif)
+
+*Left: a TAG switching on. Right: the gateway at the hammer. Rendered from the firmware's own drawing code.*
+
+</div>
+
 ## How it fits together
 
 ```mermaid
