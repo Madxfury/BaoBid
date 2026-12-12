@@ -51,15 +51,15 @@ The laptop sends `CLAIM` through the gateway, the TAG asks for a BID press and s
 the signature and posts it back. The page shows an owner only when that signature recovers to the TAG's wallet from the
 contract's `TagRegistered` event, so neither the database nor the relay can invent one.
 
-Requests and owners are kept in a Redis database (Upstash, over its REST API). Without one, as with `npm run dev`, they
-live in the server's memory and the relay accepts `Bearer dev`.
+Requests and owners are kept in BaoBid's own Postgres database on Neon (one key-value table, `baobid_kv`, made on first
+use), over Neon's HTTP driver. Without `DATABASE_URL`, as with `npm run dev`, they live in the server's memory and the
+relay accepts `Bearer dev`.
 
 ## Deploying on Vercel
 
-Import the repository and set **Root Directory** to `web`. For tap-to-claim, also add an Upstash Redis database in the
-project's **Storage** tab and connect it to the project (that sets `KV_REST_API_URL` and `KV_REST_API_TOKEN`), then
-redeploy.
+Import the repository and set **Root Directory** to `web`. For tap-to-claim, also create a Neon database (free plan) in
+the project's **Storage** tab and connect it to the project, which sets `DATABASE_URL`, then redeploy.
 
 ## Credits
 
-Built with Next.js, React, Tailwind CSS, viem and TanStack Query.
+Built with Next.js, React, Tailwind CSS, viem, TanStack Query and the Neon serverless driver.
