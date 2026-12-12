@@ -164,7 +164,6 @@ The TAG build is reproducible: CI, using the pinned SDK and toolchain, produces 
 ## Credits
 
 - [Dabao C SDK](https://github.com/armstrongsubero/dabao-sdk) (Apache-2.0): the hardware drivers, PKE signing, RRAM and TRNG that the TAG firmware is built on.
-- [Bid3](https://bid3.vercel.app) (MIT): the website's design system and photographs ([notices](web/THIRD_PARTY_NOTICES.md)).
 - Built solo for the Dabao hackathon, December 2026.
 
 ## License

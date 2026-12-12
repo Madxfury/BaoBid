@@ -14,13 +14,7 @@ export function SiteFooter() {
               BaoBid runs live auctions from hardware-wallet paddles. Every hammer and every payment is a Sepolia transaction, and
               this site reads them straight from the chain.
             </p>
-            <p className="mt-3 text-xs text-ink-3">
-              Design adapted from{" "}
-              <a className="underline hover:text-ink" href="https://bid3.vercel.app" target="_blank" rel="noreferrer">
-                Bid3
-              </a>{" "}
-              (MIT, © 2026 ItzKev!).
-            </p>
+            <p className="mt-3 text-xs text-ink-3">© 2026 Sanskar Parab · MIT License</p>
           </div>
         </div>
         <ul className="flex flex-col gap-2">

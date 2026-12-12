@@ -10,7 +10,7 @@ export function useSnapshot() {
 }
 
 /*
- * A shared one-second clock (as in Bid3). Null during prerender and hydration,
+ * A shared one-second clock. Null during prerender and hydration,
  * so no time-dependent text is baked into the static HTML.
  */
 let now: number | null = null;

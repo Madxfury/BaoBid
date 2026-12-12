@@ -41,5 +41,4 @@ Import the repository and set **Root Directory** to `web`. No environment variab
 
 ## Credits
 
-Built with Next.js, React, Tailwind CSS, viem and TanStack Query. The design comes from
-[Bid3](https://bid3.vercel.app) (MIT, © 2026 ItzKev!); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Built with Next.js, React, Tailwind CSS, viem and TanStack Query.
