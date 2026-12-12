@@ -1,0 +1,37 @@
+# Demo auction after the NFC claims, 2026-12-13 (night, IST): both TAGs claimed from phones via their NFC stickers, final firmware
+
+01:21:23  Gateway started (firmware 6). Waiting for the TAGs ...
+01:21:24  Gateway slide switch ON (screen and speaker)
+01:21:26  TAG 1: connecting
+01:21:26  TAG 1: connected
+01:21:27  TAG 2: connecting
+01:21:27  TAG 2: connected
+01:21:27  TAG 2: READY
+01:21:27  TAG 1: READY
+01:21:27  Lot 18 OPEN: Demo lot. Starts at 500, step 100, 1:30
+Press BID on TAG 1 and TAG 2. The lot closes in 90 s.
+01:21:34  TAG 2 bids 600: accepted, TAG 2 leads
+01:21:41  TAG 1 bids 700: accepted, TAG 1 leads
+01:21:45  TAG 2 bids 800: accepted, TAG 2 leads
+01:21:48  TAG 1 bids 900: accepted, TAG 1 leads
+01:21:52  TAG 2 bids 1000: accepted, TAG 2 leads
+01:21:56  TAG 1 bids 1100: accepted, TAG 1 leads
+01:21:59  TAG 2 bids 1200: accepted, TAG 2 leads
+01:22:01  TAG 1 bids 1300: accepted, TAG 1 leads
+01:22:02  TAG 2 bids 1400: accepted, TAG 2 leads
+01:22:04  TAG 1 bids 1500: accepted, TAG 1 leads
+01:22:06  TAG 2 bids 1600: accepted, TAG 2 leads
+01:22:07  TAG 1 bids 1700: accepted, TAG 1 leads
+01:22:20  TAG 2 bids 1800: accepted, TAG 2 leads
+01:22:57  *** Lot 18 SOLD to TAG 2 for 1800 ***
+
+TAG 1: 8 presses, 6 bids, 6 accepted, 0 too late, 0 other refusals; bid -> TAG screen says YOU LEAD in 21-42 ms
+TAG 2: 7 presses, 7 bids, 7 accepted, 0 too late, 0 other refusals; bid -> TAG screen says YOU LEAD in 11-46 ms
+*** Lot 18 SOLD to TAG 2 for 1800 ***
+
+01:23:02  hammer: lot 18 closed on chain: https://sepolia.etherscan.io/tx/0x44c8f6ccab8fd732bc706b2b5e89a577f678528bf7453b88987e86cd4235381e
+01:23:15  payment gas estimate: RPC node not caught up yet (ContractCustomError), retrying
+01:23:19  TAG 2: press BID to pay 0.0018 ETH (50 s)
+TAG 2: its screen shows check d680…38e1 (Calldata Digest 0xd6801cded3b59abd3eaa4aa90b7dc3ed5b638cbb51598a910e3d3b1cd53b38e1)
+01:23:23  payment from the TAG's own wallet sent: https://sepolia.etherscan.io/tx/0xeb2ade117203d4f14c3d2f99a6749ed17a95d188d087b2b993ac31cf76d7fefe
+01:23:25  PAID: TAG 2, 0.0018 ETH  https://sepolia.etherscan.io/tx/0xeb2ade117203d4f14c3d2f99a6749ed17a95d188d087b2b993ac31cf76d7fefe
