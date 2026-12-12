@@ -12,7 +12,7 @@ from pathlib import Path
 from PIL import Image, ImageFilter
 
 SCALE = 4
-SCENES = ["boot", "bid", "won", "lost"]
+SCENES = ["boot", "bid", "won", "lost", "claimsign", "paysign"]
 
 
 def frames(binary, scene):

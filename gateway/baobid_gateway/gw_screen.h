@@ -37,15 +37,15 @@ struct gw_in {
     uint32_t    left_ms;      /* time left on the open lot */
     uint32_t    total_ms;     /* length of the lot */
     const char *note;         /* payment status from the laptop, or "" */
-    const char *owner[2];     /* who claimed TAG 1 / TAG 2 (tap-to-claim), or "" */
 };
 
-/* "Sanskar" when TAG t is claimed, else "TAG 1". */
-static void gw_who(char *d, const struct gw_in *s, int t)
+/* "TAG 1": the room only ever sees a TAG's number, never who holds it
+ * (bidding is anonymous; the TAGs do not tell the gateway their owners). */
+static void gw_who(char *d, int t)
 {
     d[0] = 0;
-    if (s->owner[t] && s->owner[t][0]) s_copy(d, s->owner[t], 13);
-    else { s_cat(d, "TAG "); s_uint(d, (uint32_t)t + 1u); }
+    s_cat(d, "TAG ");
+    s_uint(d, (uint32_t)t + 1u);
 }
 
 static struct {
@@ -189,13 +189,10 @@ static void gw_lobby_panel(const struct gw_in *s, uint32_t now)
     for (int t = 0; t < 2; t++) {
         int y = 21 + t * 10;
         char l[16];
-        gw_who(l, s, t);
-        bool owned = s->owner[t] && s->owner[t][0];
+        gw_who(l, t);
         bool flash = G.ready_at[t] && now - G.ready_at[t] < 450u && ((now - G.ready_at[t]) / 75u) % 2u == 0u;
         if (flash) rect_fill(49, y - 1, 79, 10, true);
         gw_tag_icon(50, y, s->tag[t], now);
-        if (owned && s->tag[t] == GW_T_READY) { l[11] = 0; text(61, y, l, 1, !flash); continue; }   /* the icon says ready */
-        if (owned) l[5] = 0;
         text(61, y, l, 1, !flash);
         if (s->tag[t] == GW_T_OFF && (now / 500u) % 2u) continue;
         text_r(127, y, gw_tag_word(s->tag[t]), 1, !flash);
@@ -310,7 +307,7 @@ static bool gw_bidding(const struct gw_in *s, uint32_t now)
      * with rays, then two sparkles */
     if (s->leader >= 0) {
         char p[24];
-        gw_who(p, s, s->leader);
+        gw_who(p, s->leader);
         s_cat(p, " LEADS");
         int full = text_w(p, 1) - 1;
         int g = G.bid_at ? ease_out(prog(now, G.bid_at, 250)) : 1024;
@@ -433,7 +430,7 @@ static bool gw_sold(const struct gw_in *s, uint32_t now)
     g_oy = 54 - k * 54 / 1024;
     if (s->leader >= 0) {
         char w[24];
-        gw_who(w, s, s->leader);
+        gw_who(w, s->leader);
         int n = slen(w);
         s_cat(w, " WINS");
         if (text_w(w, 2) <= 128) text_c(12, w, 2, true);

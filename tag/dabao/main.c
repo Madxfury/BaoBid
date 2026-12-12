@@ -51,14 +51,28 @@
  *                                          limit * 1e12, nonce); saved in RRAM, so the owner
  *                                          and limit survive power-off and reflashing
  *   out  CLAIMNO <nonce> timeout|lot       the claim was not confirmed
- *   out  BOOT baobid-tag 11
- *   out  ADDR <0x address> new=<0/1> sign=<ms> cap=<units> limit=<units> owner=<name|-> claim=<nonce>
+ *   out  BOOT baobid-tag 13               (12 for the build without the MMU vault)
+ *   out  ADDR <0x address> new=<0/1> sign=<ms> cap=<units> limit=<units> claim=<nonce>
  *                                          at boot, on ADDR and after a claim; limit = the
- *                                          owner's per-bid limit (cap when unclaimed)
+ *                                          owner's per-bid limit (cap when unclaimed). The
+ *                                          owner's name never leaves the TAG this way: it
+ *                                          is only for the TAG's own screen (anonymous
+ *                                          bidding); CLAIMED repeats the name the claim
+ *                                          brought in, nothing more
+ *   out  CHIP keccak=<hw|sw|sw-mismatch|sw-timeout> checks=<ok>/<n> keccak_us=<hw>/<sw>
+ *        pke_sign_ms=<ms> bio=<on|off|nostart|stopped> mmu=<vault|off>
+ *                                          right after ADDR: which parts of the chip are
+ *                                          doing the work. keccak = where Keccak-256 runs
+ *                                          (hw: the hash engine, after its boot self-test);
+ *                                          keccak_us = one 64-byte hash, engine/software,
+ *                                          averaged over 50;
+ *                                          bio = the BIO core that double-checks BID presses;
+ *                                          mmu=vault: the BAO_MMU build, key in the vault
  *   out  BID <lot> <amount> <nonce> <sig>  only after a BID press; sig = 128 hex
  *                                          (r || s, low s) over the EIP-712 digest of
  *                                          Bid(lotId, amountWei = amount * 1e12)
  *   out  HB <s> st=<state> lot=<lot> price=<n> lead=<0/1> left=<s> btn=<n> bad=<n> i2c=<kHz> loop=<ms> tick=<n>
+ *        ... bio=<status> biop=<presses the BIO core saw> bioff=<times its count disagreed>
  *   out  ST <state> lot=<lot> price=<n> lead=<0/1>   whenever what the screen shows changes
  *   out  BTN <n> st=<state> lead=<0/1> lag=<ms>       every press: state when pressed, ms from press to handling
  *   out  RUN <ms> c=<0/1> h=<0/1>                    button diagnostics: each time the pin was low,
@@ -97,9 +111,17 @@
 #include "eth/ethcore.h"
 #include "eth/wallet.h"
 #include "eth/ethcore.c"
+#ifdef BAO_MMU
+#include "bao_mmu_app.h"              /* the vault: key and owner record in machine mode */
+#endif
 #include "eth/wallet.c"
+#include "eth/keccak_hw.c"       /* Keccak-f on the hash engine, self-tested */
 
-#define FW_VERSION "11"
+#ifdef BAO_MMU
+#define FW_VERSION "13"                  /* the MMU vault build */
+#else
+#define FW_VERSION "12"
+#endif
 
 #define LED_PORT   GPIO_PORT_B
 #define LED_PIN    1
@@ -218,6 +240,8 @@ static void oled_find(void)
     else if (oled_probe(0x3D)) oled_addr = 0x3D;
 }
 
+static void oled_flush(void);
+
 /* Try 400 kHz I2C first (a full redraw takes ~25 ms instead of ~95 ms);
  * fall back to 100 kHz if the screen does not answer at that speed. */
 static void oled_init(void)
@@ -234,9 +258,19 @@ static void oled_init(void)
     static const uint8_t init[] = {
         0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0x8D, 0x14,
         0x20, 0x02, 0xA1, 0xC8, 0xDA, 0x12, 0x81, 0xCF, 0xD9, 0xF1,
-        0xDB, 0x40, 0xA4, 0xA6, 0xAF,
+        0xDB, 0x40, 0xA4, 0xA6,
     };
     oled_cmds(init, sizeof(init));
+    /* Wipe the panel's RAM while it is still off, then switch it on. At
+     * power-on its RAM holds random dots, after a reset the last frame;
+     * either would flash up for the moment the boot takes (hash engine
+     * self-test, wallet) before the first frame is drawn. */
+    for (int p = 0; p < 8; p++)
+        for (int c = 0; c < 128; c++) fb[p][c] = 0;
+    fb_sent_valid = false;
+    oled_flush();                      /* every column of every page, dark */
+    static const uint8_t on[] = {0xAF};
+    oled_cmds(on, sizeof(on));
 }
 
 /* Send only what changed since the last flush: for each 8-pixel row
@@ -418,6 +452,8 @@ static void on_timer0(uint32_t pending)
     }
 }
 
+#include "bio/bio_btn.c"
+
 /* ===================== auction state ===================== */
 
 enum tag_state { ST_IDLE, ST_OPEN, ST_PENDING, ST_WON, ST_LOST };
@@ -454,6 +490,9 @@ static uint32_t wallet_sign_ms;
  * and the first 8 bytes of keccak(the 32 bytes before it). */
 struct owner_rec { uint8_t magic[8]; uint32_t nonce; uint32_t limit; char name[16]; uint8_t check[8]; };
 #define OWNER_MAGIC "BAOBIDO1"
+#ifdef BAO_MMU
+_Static_assert(sizeof(struct owner_rec) == sizeof(struct vault_owner), "owner record layout");
+#endif
 
 static char     owner_name[13];       /* "" = nobody has claimed this TAG */
 static uint32_t owner_limit;          /* per-bid limit in units; 0 = unclaimed (SPEND_CAP applies) */
@@ -462,6 +501,8 @@ static uint32_t owner_nonce;          /* nonce of the last claim or release */
 static bool     claim_pending;
 static uint32_t claim_nonce, claim_limit;
 static char     claim_name[13];
+static uint8_t  claim_digest[32];     /* EIP-712 digest of the waiting claim, shown before the press */
+static uint8_t  pay_digest[32];       /* ERC-8213 Calldata Digest of pay(lot), shown before the press */
 static uint64_t claim_until;
 static uint64_t owner_changed_at;     /* for the welcome animation */
 
@@ -482,7 +523,11 @@ static void owner_load(void)
 {
     struct owner_rec r;
     uint8_t c[8];
+#ifdef BAO_MMU
+    vault_owner_read((struct vault_owner *)&r);     /* same layout; the page is the vault's */
+#else
     rram_read(CLAIM_ADDR, (uint8_t *)&r, sizeof(r));
+#endif
     for (int i = 0; i < 8; i++) if (r.magic[i] != (uint8_t)OWNER_MAGIC[i]) return;
     owner_check(&r, c);
     for (int i = 0; i < 8; i++) if (c[i] != r.check[i]) return;
@@ -501,10 +546,15 @@ static bool owner_save(const char *name, uint32_t limit, uint32_t nonce)
     r.limit = limit;
     copy_max(r.name, name, 12);
     owner_check(&r, r.check);
+#ifdef BAO_MMU
+    (void)back;
+    return vault_owner_write((const struct vault_owner *)&r) == 0;   /* saves and reads back */
+#else
     if (rram_write(CLAIM_ADDR, (const uint8_t *)&r, sizeof(r)) != 0) return false;
     rram_read(CLAIM_ADDR, (uint8_t *)&back, sizeof(back));
     for (uint32_t i = 0; i < sizeof(r); i++) if (((uint8_t *)&r)[i] != ((uint8_t *)&back)[i]) return false;
     return true;
+#endif
 }
 
 static bool name_ok(const char *n)
@@ -532,8 +582,21 @@ static void send_addr(void)
     cat(out, " sign="); cat_uint(out, wallet_sign_ms);
     cat(out, " cap="); cat_uint(out, SPEND_CAP);
     cat(out, " limit="); cat_uint(out, bid_cap());
-    cat(out, " owner="); cat(out, owner_name[0] ? owner_name : "-");
-    cat(out, " claim="); cat_uint(out, owner_nonce);
+    cat(out, " claim="); cat_uint(out, owner_nonce);  /* never the owner's name: bidding is anonymous */
+    cat(out, "\n");
+    link_send(out);
+    /* which parts of the chip did the work, and how they checked out */
+    out[0] = 0;
+    cat(out, "CHIP keccak="); cat(out, keccak_hw_name());
+    cat(out, " checks="); cat_uint(out, khw_checks_ok); cat(out, "/"); cat_uint(out, khw_checks);
+    cat(out, " keccak_us="); cat_uint(out, khw_hw_us); cat(out, "/"); cat_uint(out, khw_sw_us);
+    cat(out, " pke_sign_ms="); cat_uint(out, wallet_sign_ms);
+    cat(out, " bio="); cat(out, biob_name());
+#ifdef BAO_MMU
+    cat(out, " mmu=vault");                   /* key and owner record behind the MMU */
+#else
+    cat(out, " mmu=off");
+#endif
     cat(out, "\n");
     link_send(out);
 }
@@ -596,6 +659,7 @@ static void handle_line(char *line, uint64_t now)
         copy_max(claim_name, release ? "" : n, 12);
         claim_until = now + CLAIM_MS;
         claim_pending = true;
+        eth_claim_digest(claim_name, claim_limit, claim_nonce, claim_digest);
         dirty = true;
         return;
     }
@@ -708,6 +772,7 @@ static void handle_line(char *line, uint64_t now)
         if (pay_state == PAY_DONE) { send_err("pay done"); return; }
         pay_nonce = n; pay_gas = gas; pay_fee = fee; pay_tip = tip;
         pay_state = PAY_ASKED;
+        eth_calldata_digest(lot_id, pay_digest);
         dirty = true;
         return;
     }
@@ -850,9 +915,12 @@ static bool draw(uint64_t now)
     in.claim_name = claim_name;
     in.claim_limit = claim_limit;
     in.claim_left_ms = in.claim && claim_until > now ? (uint32_t)(claim_until - now) : 0;
+    in.claim_digest = claim_digest;
+    in.pay_digest = pay_digest;
     in.name = tag_name;
     in.addr = wallet_rc == 0 ? wallet_address_text() : 0;
     in.wallet_err = wallet_rc;
+    in.keccak_hw = khw_status == KHW_ON;
     in.title = lot_title;
     in.notice = now < notice_until ? notice : 0;
     in.lot = lot_id;
@@ -885,9 +953,19 @@ static bool led_on(uint64_t now, bool held)
 
 #define LINE_MAX 100
 
+#ifdef VAULT_PROBE
+#define VP(msg) link_send("VAULTPROBE " msg "\n")
+#else
+#define VP(msg) ((void)0)
+#endif
+
 int main(void)
 {
     bao_init();
+#ifdef VAULT_PROBE
+    /* Probe build only: give the XIAO time to wake before anything can halt. */
+    for (int i = 0; i < 8; i++) { VP("waiting for the XIAO"); delay_ms(1000); }
+#endif
 
     gpio_init(LED_PORT, LED_PIN);
     gpio_set_dir(LED_PORT, LED_PIN, true);
@@ -898,12 +976,17 @@ int main(void)
     gpio_pull_up(BTN_PORT, BTN_PIN);
     gpio_set_schmitt(BTN_PORT, BTN_PIN, true);   /* clean edges from a slow, pulled-up line */
     /* BIOSEL hands pins to the BIO co-processor, which then overrides
-     * GPIO on that pin. This firmware uses no BIO, so make sure no pin is
-     * left handed over (the official HAL never clears it). */
+     * GPIO on that pin. Start from none handed over (the official HAL
+     * never clears it); biob_start hands over only the BID pin, as an
+     * input, for the BIO core that double-checks presses (bio/bio_btn.c). */
     IOX_REG(IOX_BIOSEL_OFFSET) = 0;
+    VP("step bio");
+    biob_start();                                 /* before interrupts: see bio/bio_btn.c */
 
+    VP("step oled");
     oled_init();
 
+    VP("step irq");
     irq_init();
     irq_set_handler(IRQ_TIMER0, on_timer0);
     timer0_start_periodic_ms(BTN_TICK_MS);
@@ -912,10 +995,26 @@ int main(void)
     link_send("\nBOOT baobid-tag " FW_VERSION "\n");
     {
         int created = 0;
+        VP("step keccak");
+        keccak_hw_init();              /* before the wallet: its checks hash too */
+        VP("step vault_open");
         wallet_rc = wallet_init(&created, &wallet_sign_ms);
         wallet_new = created;
+        VP("step owner");
         owner_load();
         send_addr();
+#ifdef VAULT_PROBE
+        /* Bench proof for the BAO_MMU build only (tag/sdk/README.md): app
+         * code tries to read the key's RRAM page. The MMU must stop it with
+         * a load page fault, which the SDK prints on this UART and halts. */
+        /* The XIAO sleeps while the Dabao is silent and needs a few seconds
+         * to wake and come back on USB: talk for 8 s before the read. */
+        for (int i = 0; i < 8; i++) { send_addr(); delay_ms(1000); }
+        link_send("VAULTPROBE app code reads the key page 0x60160000 now\n");
+        delay_ms(50);
+        (void)*(volatile uint32_t *)0x60160000u;
+        link_send("VAULTPROBE FAIL the key page is readable\n");   /* only reached if the read worked */
+#endif
     }
 
     char line[LINE_MAX + 1];
@@ -940,6 +1039,7 @@ int main(void)
         uint64_t now = millis();
         if (now - loop_start > loop_max) loop_max = (uint32_t)(now - loop_start);
         loop_start = now;
+        biob_poll(now);                               /* the BIO core's press count */
 
         /* ---- lines from the XIAO ---- */
         uint8_t chunk[64];
@@ -1087,6 +1187,9 @@ int main(void)
             cat(hb, " runs="); cat_uint(hb, run_head);
             cat(hb, " rdrop="); cat_uint(hb, runs_dropped);
             cat(hb, " pay="); cat_uint(hb, (uint32_t)pay_state);
+            cat(hb, " bio="); cat(hb, biob_name());
+            cat(hb, " biop="); cat_uint(hb, biob_presses);
+            cat(hb, " bioff="); cat_uint(hb, biob_disagree);
             loop_max = 0;
             cat(hb, "\n");
             link_send(hb);

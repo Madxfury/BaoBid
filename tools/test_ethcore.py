@@ -46,6 +46,7 @@ int main(void) {
         else if (!strcmp(cmd, "p")) { unsigned long long no, tip, fee, gas; unsigned lot, amt;
             sscanf(arg, "%llu,%llu,%llu,%llu,%u,%u", &no, &tip, &fee, &gas, &lot, &amt);
             eth_pay_tx_digest(no, tip, fee, gas, lot, amt, out); put(out, 32); }
+        else if (!strcmp(cmd, "d")) { unsigned lot; sscanf(arg, "%u", &lot); eth_calldata_digest(lot, out); put(out, 32); }
         else if (!strcmp(cmd, "s")) { unhex(arg, buf); int f = eth_low_s(buf); printf("%d ", f); put(buf, 64); }
         fflush(stdout);
     }
@@ -113,6 +114,11 @@ def main():
                  [(rnd.randrange(0, 10**6), rnd.randrange(0, 10**10), rnd.randrange(10**8, 2 * 10**11),
                    rnd.randrange(21000, 400001), rnd.getrandbits(32), rnd.randrange(1, 50001)) for _ in range(50)]:
             cases.append((f"EIP-1559 pay tx hash {v}", "p " + ",".join(map(str, v)), pay_digest(*v)))
+        sel = keccak(b"pay(uint256)")[:4]
+        for lot in [0, 1, 7, 4294967295] + [rnd.getrandbits(32) for _ in range(20)]:
+            cd = sel + lot.to_bytes(32, "big")                     # ERC-8213: keccak256(uint256(len) || calldata)
+            cases.append((f"ERC-8213 calldata digest of pay({lot})", f"d {lot}",
+                          keccak(len(cd).to_bytes(32, "big") + cd).hex()))
         for s in [N // 2, N // 2 + 1, N - 1, 1] + [rnd.randrange(1, N) for _ in range(50)]:
             r = rnd.getrandbits(256)
             low = s if s <= N // 2 else N - s

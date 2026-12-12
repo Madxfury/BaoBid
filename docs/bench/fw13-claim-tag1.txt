@@ -1,0 +1,14 @@
+# Firmware 13 (vault) on TAG 1: claim over the XIAO's USB, 2026-12-12 (night, IST) (auctioneer.claim)
+
+   laptop -> TAG ADDR
+   TAG -> 1< ADDR 0xDa75F8c9C17605C481Db954EE722601D24683B3C new=0 sign=7 cap=50000 limit=10000 owner=Sanskar claim=1797077995
+   laptop -> TAG CLAIM 1797099538 10000 Sanskar
+TAG 1: claim by Sanskar sent; press BID on TAG 1 within 30 s
+TAG 1: its screen shows EIP-712 Digest 0x538f00f5bb27e5dd26249bdee5db1a5dfc2477d31042d4418aa9ecb86359210c
+   TAG -> 1< CHIP keccak=hw checks=26/26 keccak_us=104/398 pke_sign_ms=7 bio=on mmu=vault
+   TAG -> 1< CLAIMED 1797099538 10000 06c24a11ed6698bab2dc62315d14535343a23b1685f43d1640c535cc17d62c255c3d31fe54e7ff1451b54207215112c7caf4c23649ea8202d55b5871e3c357ff Sanskar
+TAG 1: PASS claim signed by the TAG's wallet 0xDa75F8c9C17605C481Db954EE722601D24683B3C: owner=Sanskar limit=10000 units nonce=1797099538
+RESULT {'tag': 1, 'wallet': '0xDa75F8c9C17605C481Db954EE722601D24683B3C', 'name': 'Sanskar', 'limit': 10000, 'nonce': 1797099538, 'sig': '06c24a11ed6698bab2dc62315d14535343a23b1685f43d1640c535cc17d62c255c3d31fe54e7ff1451b54207215112c7caf4c23649ea8202d55b5871e3c357ff'}
+   laptop -> TAG ADDR
+   TAG -> 1< ADDR 0xDa75F8c9C17605C481Db954EE722601D24683B3C new=0 sign=7 cap=50000 limit=10000 owner=Sanskar claim=1797099538
+1< ADDR 0xDa75F8c9C17605C481Db954EE722601D24683B3C new=0 sign=7 cap=50000 limit=10000 owner=Sanskar claim=1797099538

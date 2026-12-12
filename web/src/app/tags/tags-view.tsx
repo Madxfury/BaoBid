@@ -20,7 +20,7 @@ export function TagsView() {
     <>
       <PageHeader
         title="The TAGs are the wallets"
-        lede="Each TAG's Dabao made its own secp256k1 key from its random-number generator the first time it booted. The key never leaves the chip; these addresses come from it."
+        lede="Each TAG's Dabao made its own secp256k1 key from its random-number generator the first time it booted. The firmware never sends the key anywhere; these addresses come from it."
         aside={<SourceBadge source={snapshot.isError ? "error" : data ? "chain" : "loading"} />}
       />
       <div className="grid gap-6 md:grid-cols-2">

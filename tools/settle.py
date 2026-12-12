@@ -63,6 +63,18 @@ def claim_message(name, limit, nonce):
         "message": {"name": name, "limitWei": limit * UNIT_WEI, "nonce": nonce}})
 
 
+def claim_digest(name, limit, nonce):
+    """The EIP-712 Digest of a claim, 0x + 64 hex: what the TAG shows before the press (ERC-8213)."""
+    m = claim_message(name, limit, nonce)
+    return "0x" + Web3.keccak(b"\x19" + m.version + m.header + m.body).hex().removeprefix("0x")
+
+
+def calldata_digest(lot):
+    """ERC-8213 Calldata Digest of pay(lot): keccak256(uint256(len) || calldata). The TAG shows it before PAY."""
+    data = bytes.fromhex("c290d691") + lot.to_bytes(32, "big")
+    return "0x" + Web3.keccak(len(data).to_bytes(32, "big") + data).hex().removeprefix("0x")
+
+
 def claim_signer(name, limit, nonce, sig_hex):
     """The two addresses r || s can recover to for this claim (v = 27, 28)."""
     sig = bytes.fromhex(sig_hex)

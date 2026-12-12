@@ -1,0 +1,35 @@
+# Final test auction, 2026-12-13 (night, IST): TAG firmware 13 (final, both TAGs), gateway firmware 6
+# tools/auctioneer.py demo --seconds 90 --price 1000 --step 100 --title "Final test"
+
+00:24:25  Gateway started (firmware 6). Waiting for the TAGs ...
+00:24:26  Gateway slide switch ON (screen and speaker)
+00:24:27  TAG 1: connecting
+00:24:28  TAG 1: connected
+00:24:28  TAG 1: READY
+00:24:29  TAG 2: connecting
+00:24:29  TAG 2: connected
+00:24:29  TAG 2: READY
+00:24:29  Lot 17 OPEN: Final test. Starts at 1000, step 100, 1:30
+Press BID on TAG 1 and TAG 2. The lot closes in 90 s.
+00:24:39  TAG 1 bids 1100: accepted, TAG 1 leads
+00:24:48  TAG 2 bids 1200: accepted, TAG 2 leads
+00:24:53  TAG 1 bids 1300: accepted, TAG 1 leads
+00:24:58  TAG 2 bids 1400: accepted, TAG 2 leads
+00:25:04  TAG 1 bids 1500: accepted, TAG 1 leads
+00:25:13  TAG 2 bids 1600: accepted, TAG 2 leads
+00:25:14  TAG 1 bids 1700: accepted, TAG 1 leads
+00:25:15  TAG 2 bids 1800: accepted, TAG 2 leads
+00:25:17  TAG 1 bids 1900: accepted, TAG 1 leads
+00:25:20  TAG 2 bids 2000: accepted, TAG 2 leads
+00:25:24  TAG 1 bids 2100: accepted, TAG 1 leads
+00:25:59  *** Lot 17 SOLD to TAG 1 for 2100 ***
+
+TAG 1: 7 presses, 6 bids, 6 accepted, 0 too late, 0 other refusals; bid -> TAG screen says YOU LEAD in 21-34 ms
+TAG 2: 5 presses, 5 bids, 5 accepted, 0 too late, 0 other refusals; bid -> TAG screen says YOU LEAD in 21-23 ms
+*** Lot 17 SOLD to TAG 1 for 2100 ***
+
+00:26:04  hammer: lot 17 closed on chain: https://sepolia.etherscan.io/tx/0x8589324e5ac7022deabc5e2d8ef27f78416e7319f0c588aed7a7c19246cfcf6b
+00:26:14  TAG 1: press BID to pay 0.0021 ETH (50 s)
+TAG 1: its screen shows check e349…7898 (Calldata Digest 0xe3494f4d3b1bea95be104f6970810ca7e662735266492ce46cee6cf3080f7898)
+00:26:18  payment from the TAG's own wallet sent: https://sepolia.etherscan.io/tx/0xaf3aef13cd6f19388fa254af18d99ed6f7dfc2468179f63cf6eba8b7ca6a37b4
+00:26:26  PAID: TAG 1, 0.0021 ETH  https://sepolia.etherscan.io/tx/0xaf3aef13cd6f19388fa254af18d99ed6f7dfc2468179f63cf6eba8b7ca6a37b4

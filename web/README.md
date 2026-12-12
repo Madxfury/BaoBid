@@ -10,7 +10,7 @@ server part is the tap-to-claim relay (below).
 | `/lots` | Every `LotClosed` event, with its status: paid, waiting, offered to the runner-up, or not paid |
 | `/lots/[id]` | One lot's timeline: hammer, runner-up offer and payment, each linked to its transaction |
 | `/tags` | TAG 1 and TAG 2: the wallet each Dabao made for itself, its balance and what it paid |
-| `/tags/[n]` | The page a TAG's NFC sticker opens: owner (checked against the chip's signature), wallet, balance, history, and the form to claim or release it |
+| `/tags/[n]` | The page a TAG's NFC sticker opens: whether it is claimed (checked against the chip's signature) and its limit, never a name; wallet, balance, history, and the form to claim or release it |
 | `/contract` | Address, verification, live settings, functions and the EIP-712 type a TAG signs |
 
 ## Run it
@@ -44,12 +44,18 @@ A claim made on `/tags/[n]` has to reach a TAG that only the auctioneer's laptop
 | Route | Who calls it | |
 | --- | --- | --- |
 | `POST /api/tags/[n]/claim` | the claim form | `{ name, limit }` (limit in auction units) or `{ release: true }`; one request per TAG at a time |
-| `GET /api/tags/[n]` | the TAG page, every second while a request is open | the signed owner record and the open request |
+| `GET /api/tags/[n]` | the TAG page, every second while a request is open | whether the TAG is claimed (limit, nonce, time) and the open request, both without the name |
 | `GET` / `POST /api/relay` | `tools/auctioneer.py --site <url>` on the laptop | requests to send to the TAGs, and what each TAG did; the laptop signs in with the contract operator's key (`Authorization: BaoBid <time>.<signature>`), so the server keeps no secret |
 
 The laptop sends `CLAIM` through the gateway, the TAG asks for a BID press and signs an EIP-712 `Claim`, the laptop checks
-the signature and posts it back. The page shows an owner only when that signature recovers to the TAG's wallet from the
-contract's `TagRegistered` event, so neither the database nor the relay can invent one.
+the signature and posts it back. The relay accepts it only when that signature recovers to the TAG's wallet from the
+contract's `TagRegistered` event, so neither the laptop nor the database can invent an owner.
+
+Bidding is anonymous, so the name in a claim is only for the TAG's own screen. The site never shows it and never serves it:
+the public routes leave it out, and once the TAG has answered, the request's name is wiped and the owner record keeps only
+the limit, the nonce and the time. The page that sent a claim keeps the name in its own tab (`sessionStorage`) to show the
+check code. Owner records saved before this change are checked once more and rewritten without the name the first time
+they are read.
 
 Requests and owners are kept in BaoBid's own Postgres database on Neon (one key-value table, `baobid_kv`, made on first
 use), over Neon's HTTP driver. Without `DATABASE_URL`, as with `npm run dev`, they live in the server's memory and the

@@ -17,6 +17,12 @@
                        0xdd,0xDe,0xBD,0x43,0x6E,0xBd,0x25,0x70,0x48,0xeb }
 
 void keccak256(const uint8_t *in, size_t len, uint8_t out[32]);
+/* The Keccak-f[1600] permutation keccak256 runs, lane i = state bytes
+ * 8i..8i+7 little endian. eth_keccakf_soft is the portable one; the
+ * device firmware may point eth_keccakf at the chip's hash engine
+ * (keccak_hw.c) once that passes its self-test. */
+void eth_keccakf_soft(uint64_t st[25]);
+extern void (*eth_keccakf)(uint64_t st[25]);
 /* EIP-712 digest of Bid(uint256 lotId,uint256 amountWei), domain
  * {name "BaoBid", version "1", chainId, verifyingContract}. */
 void eth_bid_digest(uint32_t lot, uint32_t amount_units, uint8_t out[32]);
@@ -29,6 +35,10 @@ void eth_claim_digest(const char *name, uint32_t limit_units, uint32_t nonce, ui
  * amount_units * 1e12 wei, data = pay(lotId), empty access list. */
 void eth_pay_tx_digest(uint64_t nonce, uint64_t tip_wei, uint64_t max_fee_wei, uint64_t gas,
                        uint32_t lot, uint32_t amount_units, uint8_t out[32]);
+/* ERC-8213 Calldata Digest of that payment's calldata, pay(lotId):
+ * keccak256(uint256(36) || calldata). A signer shows it so the person can
+ * compare it with what the wallet or website says it is paying for. */
+void eth_calldata_digest(uint32_t lot, uint8_t out[32]);
 /* address = last 20 bytes of keccak(x || y) */
 void eth_address(const uint8_t pub[64], uint8_t addr[20]);
 /* "0x" + EIP-55 mixed-case hex, 43 bytes with the 0 */

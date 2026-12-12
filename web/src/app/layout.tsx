@@ -8,11 +8,11 @@ import { Providers } from "./providers";
 export const metadata: Metadata = {
   metadataBase: new URL("https://baobid.vercel.app"),
   title: {
-    default: "BaoBid: auction paddles that are hardware wallets",
+    default: "BaoBid: anonymous bidding with hardware-wallet TAGs",
     template: "%s | BaoBid",
   },
   description:
-    "Each BaoBid paddle signs its bids with a key that never leaves its Dabao chip, and pays for the lot it won on Ethereum Sepolia with one press.",
+    "Bid without giving your name. Each BaoBid TAG signs its bids with a key its Dabao chip made itself, and pays for the lot it won on Ethereum Sepolia with one press.",
 };
 
 export const viewport: Viewport = {
