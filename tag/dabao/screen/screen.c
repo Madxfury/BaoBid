@@ -1,0 +1,412 @@
+/*
+ * BaoBid TAG screens: a 128x64 one-bit canvas and every screen the TAG
+ * shows, animations included.
+ *
+ * Plain C99 with no SDK or libc calls, so the same file runs on the Dabao
+ * (main.c includes it) and on a desktop, where preview/preview.c renders
+ * the GIFs in tag/README.md from exactly this code.
+ *
+ * Time is passed in, never read: screen_render(&in, now_ms) draws the
+ * frame for that moment into fb[][] and returns true while the picture is
+ * still moving. Every number a bidder is asked to sign or pay comes from
+ * the scr_in the firmware fills in, so the screen can never show one
+ * amount while the chip signs another.
+ *
+ * Canvas layout matches the SSD1306/SH1106: fb[page][column], 8 pages of
+ * 8 pixel rows, bit 0 = top row of the page.
+ */
+
+#include "gfx.c"
+
+enum scr_mode { SCR_IDLE, SCR_OPEN, SCR_PENDING, SCR_WON, SCR_LOST };
+enum scr_pay  { SCR_PAY_NONE, SCR_PAY_ASKED, SCR_PAY_SENT, SCR_PAY_DONE, SCR_PAY_FAILED };
+
+struct scr_in {
+    uint8_t     mode;        /* enum scr_mode */
+    uint8_t     pay;         /* enum scr_pay, when mode is SCR_WON */
+    bool        leading;     /* this TAG holds the highest bid */
+    bool        link_ok;     /* the XIAO is talking to us */
+    bool        over_cap;    /* the next bid would pass the spend cap */
+    const char *name;        /* "TAG 1" */
+    const char *addr;        /* "0x..." EIP-55, or 0 when there is no wallet */
+    int         wallet_err;  /* shown when addr is 0 */
+    const char *title;       /* lot title */
+    const char *notice;      /* one-line notice, or 0 */
+    uint32_t    lot, price, step, my_bid;
+    uint32_t    left_ms;     /* time left on the lot */
+    uint32_t    total_ms;    /* length of the countdown; 0 = no countdown */
+};
+
+/* ===================== what changed, and when ===================== */
+
+static struct {
+    bool     started, boot_done;
+    uint32_t boot_at, boot_end;
+    int      boot_yaw_end;
+    uint8_t  mode;
+    uint32_t mode_at;
+    uint32_t lot;
+    uint32_t price, old_price, price_at;
+    bool     leading;
+    uint32_t outbid_at;
+    uint8_t  pay;
+    uint32_t pay_at;
+} A;
+
+#define BOOT_MS 4400u
+
+/* The bidder pressed BID, or a lot opened: no more intro. */
+static void screen_skip_intro(void) { A.boot_done = true; }
+
+static void note_changes(const struct scr_in *s, uint32_t now)
+{
+    if (!A.started) {
+        A.started = true; A.boot_at = now; A.boot_done = false;
+        A.mode = s->mode; A.mode_at = now; A.lot = s->lot;
+        A.price = A.old_price = s->price; A.price_at = 0;
+        A.leading = s->leading; A.outbid_at = 0; A.pay = s->pay; A.pay_at = now;
+    }
+    if (!A.boot_done && (s->mode != SCR_IDLE || now - A.boot_at >= BOOT_MS)) {
+        A.boot_done = true;
+        A.boot_end = now;
+    }
+    uint8_t m = s->mode == SCR_PENDING ? SCR_OPEN : s->mode;   /* pending is part of bidding */
+    uint8_t am = A.mode == SCR_PENDING ? SCR_OPEN : A.mode;
+    if (m != am || s->lot != A.lot) { A.mode_at = now; A.price_at = 0; A.outbid_at = 0; A.old_price = s->price; A.price = s->price; }
+    A.mode = s->mode;
+    A.lot = s->lot;
+    if (s->price != A.price) { A.old_price = A.price; A.price = s->price; A.price_at = now; }
+    if (A.leading && !s->leading && (s->mode == SCR_OPEN || s->mode == SCR_PENDING)) A.outbid_at = now;
+    A.leading = s->leading;
+    if (s->pay != A.pay) { A.pay = s->pay; A.pay_at = now; }
+}
+
+/* ============================ screens ============================ */
+
+static int idle_yaw(uint32_t now)
+{
+    uint32_t t0 = A.boot_end ? A.boot_end : now;
+    return A.boot_yaw_end + (int)((now - t0) * 256u / 5200u);
+}
+
+static void draw_link(int x, int y, const struct scr_in *s, uint32_t now)
+{
+    if (s->link_ok) {
+        radio_icon(x, y, now);
+        text(x + 10, y + 1, "linked", 1, true);
+    } else if ((now / 500u) % 2u == 0u) {
+        pill(x, y, 48, 9, "NO LINK", true);
+    }
+}
+
+static void idle_panel(const struct scr_in *s, uint32_t now)
+{
+    char l[24];
+    text(51, 3, s->name, 2, true);
+    text(51, 23, "waiting for", 1, true);
+    text(51, 32, "a lot", 1, true);
+    ellipsis(82, 38, now);
+    if (s->addr) { s_short_addr(l, s->addr); text(51, 44, l, 1, true); }
+    else { l[0] = 0; s_cat(l, "WALLET ERR "); s_uint(l, (uint32_t)(s->wallet_err < 0 ? -s->wallet_err : s->wallet_err)); text(51, 44, l, 1, true); }
+    draw_link(51, 54, s, now);
+}
+
+/* The switch-on name card; t: ms since it started appearing. */
+static void boot_card(const struct scr_in *s, uint32_t t)
+{
+    char l[24];
+    int w = ease_out(prog(t, 0, 450));
+    int edge = 48 + w * 80 / 1024;
+    clip(48, 0, edge, 64);
+    text(51, 3, "BaoBid", 2, true);
+    clip(48, 0, 128, 64);
+    if (w < 1024) rect_fill(edge, 1, 2, 18, true);   /* the wiping bar */
+    if (t >= 350) text(51, 23, s->name, 1, true);
+    if (t >= 550) {
+        if (s->addr) { text(51, 33, "key ok", 1, true); tick_mark(89, 35, prog(t, 550, 350)); }
+        else text(51, 33, "no key", 1, true);
+    }
+    if (t >= 750 && s->addr) {
+        s_short_addr(l, s->addr);
+        int n = (int)((t - 750) / 35u);
+        if (n < slen(l)) l[n] = 0;
+        text(51, 44, l, 1, true);
+    }
+}
+
+#define HANDOVER_MS 700u
+
+static bool draw_idle(const struct scr_in *s, uint32_t now)
+{
+    /* right after the switch-on card: it slides up and away while the
+     * waiting panel rises in under it, and the stars fade in */
+    uint32_t since = A.boot_end ? now - A.boot_end : HANDOVER_MS;
+    int k = since < HANDOVER_MS ? ease_in_out(prog(since, 0, HANDOVER_MS)) : 1024;
+    int keep = g_fade;
+    g_fade = k * 16 / 1024;
+    starfield(now, 0, 46);
+    g_fade = keep;
+    diamond(idle_yaw(now), 22, 32, 21);
+    rect_fill(47, 0, 81, 64, false);
+    if (k < 1024) {
+        clip(48, 0, 128, 64);
+        g_oy = -(k * 64 / 1024);
+        boot_card(s, 10000u);
+        g_oy = 64 - k * 64 / 1024;
+        idle_panel(s, now);
+        g_oy = 0;
+        unclip();
+    } else {
+        idle_panel(s, now);
+    }
+    return true;
+}
+
+/* Switch-on: the shared intro (gfx.c), then the name card. */
+static bool draw_boot(const struct scr_in *s, uint32_t now)
+{
+    uint32_t t = now - A.boot_at;
+    A.boot_yaw_end = intro_draw(t);
+    if (t >= 3200) { boot_card(s, t - 3200); unclip(); }   /* name card */
+    return true;
+}
+
+/* The price, with an odometer roll when it changes and a shake when this
+ * TAG has just been outbid. */
+static void draw_price(const struct scr_in *s, uint32_t now, int y)
+{
+    char nw[12] = "", od[12] = "";
+    s_uint(nw, s->price);
+    s_uint(od, A.old_price);
+    int scale = slen(nw) <= 6 ? 3 : 2;
+    int adv = 6 * scale, h = 7 * scale;
+    int wn = slen(nw) * adv - scale;
+    int x0 = (128 - wn) / 2;
+    if (A.outbid_at && now - A.outbid_at < 450u) {
+        int t = (int)(now - A.outbid_at);
+        x0 += isin(t * 256 / 90) * 3 * (450 - t) / 450 / 1024;
+    }
+    int roll = A.price_at ? ease_out(prog(now, A.price_at, 260)) : 1024;
+    if (roll >= 1024 || slen(od) != slen(nw) || scale != (slen(od) <= 6 ? 3 : 2)) {
+        if (roll < 1024) {                             /* lengths differ: slide the whole number */
+            clip(0, y, 128, y + h);
+            text(x0, y + h - (h * roll >> 10), nw, scale, true);
+            int wo = slen(od) * adv - scale;
+            text((128 - wo) / 2, y - (h * roll >> 10), od, scale, true);
+            unclip();
+        } else {
+            text(x0, y, nw, scale, true);
+        }
+        return;
+    }
+    clip(0, y, 128, y + h);
+    for (int i = 0; nw[i]; i++) {
+        int x = x0 + i * adv;
+        if (nw[i] == od[i]) { glyph(x, y, nw[i], scale, true); continue; }
+        glyph(x, y - (h + 2) * roll / 1024, od[i], scale, true);
+        glyph(x, y + (h + 2) - (h + 2) * roll / 1024, nw[i], scale, true);
+    }
+    unclip();
+}
+
+static void draw_header(const struct scr_in *s, const char *right)
+{
+    char l[24] = "LOT ";
+    rect_fill(0, 0, 128, 9, true);
+    text(2, 1, s->name, 1, false);
+    s_uint(l, s->lot);
+    if (right) { s_cat(l, " "); s_cat(l, right); }
+    text_r(126, 1, l, 1, false);
+}
+
+/* A title longer than a line scrolls past like a ticker. */
+static void draw_title(const char *title, int y, uint32_t now, uint32_t since)
+{
+    int w = text_w(title, 1);
+    if (w <= 128) { text_c(y, title, 1, true); return; }
+    int span = w + 24;
+    int off = (int)(((now - since) / 40u) % (uint32_t)span);
+    clip(0, y, 128, y + 8);
+    text(-off, y, title, 1, true);
+    text(-off + span, y, title, 1, true);
+    unclip();
+}
+
+static void draw_countdown(const struct scr_in *s, uint32_t now)
+{
+    char l[12] = "";
+    if (!s->total_ms) return;
+    uint32_t left = s->left_ms;
+    uint32_t sec = (left + 999u) / 1000u;
+    bool hurry = left > 0 && left <= 5000u;
+    if (left == 0) s_copy(l, "closing", 10);
+    else { s_uint(l, sec / 60u); s_cat(l, sec % 60u < 10u ? ":0" : ":"); s_uint(l, sec % 60u); }
+    int tw = text_w(l, 1);
+    int bw = 128 - tw - 4;
+    uint32_t total = s->total_ms < left ? left : s->total_ms;
+    int fill = total ? (int)((uint64_t)left * (uint64_t)(bw - 2) / total) : 0;
+    bool blink_off = hurry && (now / 200u) % 2u == 1u;
+    rect_frame(0, 58, bw, 5);
+    if (!blink_off) rect_fill(1, 59, fill, 3, true);
+    if (hurry && !blink_off) pill(bw + 2, 56, tw + 2, 8, l, true);
+    else text(bw + 3, 57, l, 1, true);
+}
+
+static bool draw_bidding(const struct scr_in *s, uint32_t now)
+{
+    char l[32];
+    draw_header(s, s->link_ok ? 0 : ((now / 500u) % 2u ? "NO LINK" : ""));
+    draw_title(s->title, 11, now, A.mode_at);
+    draw_price(s, now, 21);
+
+    int y = 45;
+    if (s->notice) {
+        pill(0, y - 1, 128, 10, s->notice, true);
+    } else if (s->mode == SCR_PENDING) {
+        l[0] = 0; s_cat(l, "bid "); s_uint(l, s->my_bid); s_cat(l, " signed");
+        int w = text_w(l, 1);
+        spinner((128 - w) / 2 - 6, y + 3, now);
+        text((128 - w) / 2 + 4, y, l, 1, true);
+    } else if (s->leading) {
+        pill(36, y - 1, 56, 10, "YOU LEAD", true);
+        sparkle(29, y + 1, now, 0);
+        sparkle(99, y + 6, now, 300);
+        sparkle(24, y + 7, now, 600);
+        sparkle(104, y, now, 450);
+    } else if (s->over_cap) {
+        text_c(y, "over the 0.05 ETH cap", 1, true);
+    } else {
+        l[0] = 0; s_cat(l, "BID "); s_uint(l, s->price + s->step); s_cat(l, " = ");
+        s_eth(l, s->price + s->step); s_cat(l, " ETH");
+        text_c(y, l, 1, true);
+    }
+    draw_countdown(s, now);
+    return true;
+}
+
+static bool draw_won(const struct scr_in *s, uint32_t now)
+{
+    char l[32];
+    uint32_t t = now - A.mode_at;
+    draw_header(s, "WON");
+
+    /* "YOU WON": letters drop in one after another */
+    const char *msg = "YOU WON";
+    int x0 = (128 - (text_w(msg, 2) - 2)) / 2;
+    for (int i = 0; msg[i]; i++) {
+        int k = ease_out(prog(t, (uint32_t)i * 70u, 380));
+        int y = lerp(-16, 12, k);
+        glyph(x0 + i * 12, y, msg[i], 2, true);
+    }
+
+    if (t < 2600u) {                                  /* fireworks, then the details */
+        firework(22, 40, t, 1);
+        firework(106, 36, t > 350u ? t - 350u : 2000u, 2);
+        firework(64, 46, t > 800u ? t - 800u : 2000u, 3);
+        firework(36, 34, t > 1300u ? t - 1300u : 2000u, 4);
+        firework(92, 46, t > 1600u ? t - 1600u : 2000u, 5);
+        return true;
+    }
+    int reveal = ease_out(prog(t, 2600, 400));
+    clip(0, 0, reveal * 128 / 1024, 64);
+    l[0] = 0; s_uint(l, s->price); s_cat(l, " = "); s_eth(l, s->price); s_cat(l, " ETH");
+    text_c(29, l, 1, true);
+    draw_title(s->title, 38, now, A.mode_at);
+    unclip();
+
+    int y = 50;
+    uint32_t pt = now - A.pay_at;
+    if (s->notice && s->pay != SCR_PAY_DONE && s->pay != SCR_PAY_ASKED) {
+        pill(0, y - 1, 128, 11, s->notice, true);
+        return true;
+    }
+    switch (s->pay) {
+    case SCR_PAY_ASKED: {                             /* the call to press */
+        rect_fill(0, y - 2, 128, 13, true);
+        text_c(y + 1, "Press BID to PAY", 1, false);
+        int ph = (int)((now / 120u) % 6u);
+        for (int k = 0; k < 2; k++) {
+            int ax = 3 + ph + k * 4;
+            line(ax, y + 1, ax + 2, y + 4); line(ax + 2, y + 4, ax, y + 7);
+            px_off(ax, y + 1); px_off(ax + 1, y + 2); px_off(ax + 2, y + 3); px_off(ax + 2, y + 4);
+            px_off(ax + 2, y + 5); px_off(ax + 1, y + 6); px_off(ax, y + 7);
+            int bx = 124 - ph - k * 4;
+            px_off(bx, y + 1); px_off(bx - 1, y + 2); px_off(bx - 2, y + 3); px_off(bx - 2, y + 4);
+            px_off(bx - 2, y + 5); px_off(bx - 1, y + 6); px_off(bx, y + 7);
+        }
+        break;
+    }
+    case SCR_PAY_SENT: {                              /* blocks join a chain */
+        text(4, y, "paying", 1, true);
+        int n = (int)((pt / 220u) % 7u);
+        for (int i = 0; i < 6; i++) {
+            int bx = 46 + i * 13;
+            rect_frame(bx, y - 1, 9, 9);
+            if (i < n) rect_fill(bx + 2, y + 1, 5, 5, true);
+            if (i > 0) line(bx - 4, y + 3, bx - 1, y + 3);
+        }
+        break;
+    }
+    case SCR_PAY_DONE: {                              /* a coin drops in, a tick draws */
+        int k = prog(now, A.pay_at, 650);
+        int cy = lerp(y - 30, y + 4, ease_out(k));
+        if (k >= 1024) {                               /* little bounce */
+            uint32_t b = now - A.pay_at - 650u;
+            if (b < 240u) cy -= isin((int)(b * 128u / 240u)) * 3 / 1024;
+        }
+        clip(0, 47, 128, 64);                         /* below the title */
+        coin(10, cy);
+        unclip();
+        if (now - A.pay_at > 500u) {
+            l[0] = 0; s_cat(l, "PAID "); s_eth(l, s->price); s_cat(l, " ETH");
+            text(22, y, l, 1, true);
+            tick_mark(115, y + 2, prog(now, A.pay_at + 700u, 350));
+        }
+        break;
+    }
+    case SCR_PAY_FAILED:
+        pill(0, y - 1, 128, 11, "payment failed", true);
+        break;
+    default:
+    {   /* centred with its three dots */
+        int w = text_w("waiting to pay", 1) - 1 + 2 + 8;
+        int x = (128 - w) / 2;
+        text(x, y, "waiting to pay", 1, true);
+        ellipsis(x + text_w("waiting to pay", 1) + 1, y + 6, now);
+    }
+        break;
+    }
+    return true;
+}
+
+static bool draw_lost(const struct scr_in *s, uint32_t now)
+{
+    char l[32];
+    uint32_t t = now - A.mode_at;
+    draw_header(s, "SOLD");
+    int keep = g_fade;
+    g_fade = t < 600u ? (int)t * 16 / 600 : 16;        /* dissolves in */
+    text_c(14, "SOLD", 3, true);
+    g_fade = keep;
+    text_c(40, "to another TAG", 1, true);
+    l[0] = 0; s_cat(l, "at "); s_uint(l, s->price); s_cat(l, " = "); s_eth(l, s->price); s_cat(l, " ETH");
+    text_c(51, l, 1, true);
+    return t < 700u;
+}
+
+/* Draw the frame for `now` into fb. Returns true while it is animating. */
+static bool screen_render(const struct scr_in *s, uint32_t now)
+{
+    note_changes(s, now);
+    canvas_clear();
+    unclip();
+    g_fade = 16;
+    if (!A.boot_done) return draw_boot(s, now);
+    switch (s->mode) {
+    case SCR_IDLE:    return draw_idle(s, now);
+    case SCR_OPEN:
+    case SCR_PENDING: return draw_bidding(s, now);
+    case SCR_WON:     return draw_won(s, now);
+    default:          return draw_lost(s, now);
+    }
+}

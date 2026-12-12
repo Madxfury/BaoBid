@@ -6,14 +6,14 @@
 // OFF; once it answers steadily it is set up again and redrawn.
 //
 // Drawing goes into a framebuffer (8 pages of 128 columns). service()
-// sends at most one changed page per call (about 3 ms at 400 kHz), so a
-// full redraw never stalls the loop that answers bids.
+// sends at most one changed page per call, and only its changed columns
+// (at most about 3 ms at 400 kHz), so a redraw never stalls the loop that
+// answers bids.
 #pragma once
 #include <Arduino.h>
 #include <Wire.h>
 #include <driver/gpio.h>
 #include "config.h"
-#include "font5x7.h"
 
 class Oled {
  public:
@@ -54,43 +54,6 @@ class Oled {
   // ---- drawing ----
   void clear() { memset(fb, 0, sizeof(fb)); }
 
-  // 5x7 text on one page (text row 0..7); returns the x after the text.
-  int text(int page, int x, const char *s, bool invert = false) {
-    for (; *s && x < 128; s++) {
-      uint8_t ch = (uint8_t)*s;
-      if (ch < 32 || ch > 126) ch = '?';
-      for (int i = 0; i < 6 && x < 128; i++, x++) {
-        uint8_t col = i < 5 ? FONT5X7[ch - 32][i] : 0;
-        fb[page][x] = invert ? (uint8_t)~col : col;
-      }
-    }
-    return x;
-  }
-
-  // Twice-size text over two pages (page and page + 1), 12 px per character.
-  int big(int page, int x, const char *s) {
-    for (; *s && x < 128; s++) {
-      uint8_t ch = (uint8_t)*s;
-      if (ch < 32 || ch > 126) ch = '?';
-      for (int i = 0; i < 6; i++) {
-        uint8_t col = i < 5 ? FONT5X7[ch - 32][i] : 0;
-        uint16_t v = 0;
-        for (int b = 0; b < 8; b++)
-          if (col & (1 << b)) v |= 3u << (2 * b);
-        for (int k = 0; k < 2 && x < 128; k++, x++) {
-          fb[page][x] = v & 0xFF;
-          fb[page + 1][x] = v >> 8;
-        }
-      }
-    }
-    return x;
-  }
-
-  static int width(const char *s) { return 6 * (int)strlen(s); }
-
-  void fillPage(int page, uint8_t v) { memset(fb[page], v, 128); }
-  void hline(int page, uint8_t bits) { for (int x = 0; x < 128; x++) fb[page][x] |= bits; }
-
  private:
   uint8_t sent_[8][128];
   bool sentOk_[8] = {};
@@ -122,11 +85,23 @@ class Oled {
   }
   bool command(const uint8_t *c, size_t n) { return send(0x00, c, n); }
 
+  // Only the span from the first to the last changed column goes out, so
+  // an animation that moves a few pixels costs a few bytes.
   bool sendPage(int page) {
-    const uint8_t cursor[] = { (uint8_t)(0xB0 | page), 0x02, 0x10 };   // SH1106 RAM starts at column 2
+    int c0 = 0, c1 = 127;
+    if (sentOk_[page]) {
+      while (c0 < 128 && fb[page][c0] == sent_[page][c0]) c0++;
+      if (c0 == 128) return true;
+      while (fb[page][c1] == sent_[page][c1]) c1--;
+    }
+    int col = c0 + 2;                                                    // SH1106 RAM starts at column 2
+    const uint8_t cursor[] = { (uint8_t)(0xB0 | page), (uint8_t)(col & 0x0F), (uint8_t)(0x10 | (col >> 4)) };
     if (!command(cursor, sizeof(cursor))) return false;
-    for (int x = 0; x < 128; x += 32)
-      if (!send(0x40, fb[page] + x, 32)) return false;
+    for (int x = c0; x <= c1; x += 32) {
+      int n = c1 - x + 1;
+      if (n > 32) n = 32;
+      if (!send(0x40, fb[page] + x, n)) return false;
+    }
     return true;
   }
 

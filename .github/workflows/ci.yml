@@ -37,6 +37,13 @@ jobs:
       - name: Every tool byte-compiles
         run: python -m compileall -q tools
 
+      - name: Screen code (TAG and gateway share gfx.c; previews build)
+        run: |
+          tools/check_gfx_copy.sh
+          cc -O2 -Wall -Wextra -Wno-unused-function -o /tmp/preview tag/dabao/preview/preview.c
+          cc -O2 -Wall -Wextra -Wno-unused-function -o /tmp/gwpreview gateway/preview/preview.c
+          /tmp/preview boot > /dev/null && /tmp/gwpreview sold > /dev/null
+
   tag-firmware:
     name: TAG firmware (Dabao)
     runs-on: ubuntu-latest
