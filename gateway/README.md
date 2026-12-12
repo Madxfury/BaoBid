@@ -65,7 +65,7 @@ tools/.venv/bin/python tools/auctioneer.py demo --seconds 60
 1. the laptop asks both TAGs for their wallet (`1 ADDR`, `2 ADDR`) and posts the winner's signed bid to `closeLot`;
 2. it sends the winner `PAY` with the nonce, gas and fees; the TAG blinks `>> Press BID to PAY`;
 3. one BID press: the TAG answers `PAYTX` with its signature, the laptop broadcasts the transaction and sends `PAID`;
-4. if the winner has not paid when the contract's pay window (60 s) ends, the lot goes to the runner-up at its own last signed bid (`offerToRunnerUp`, then `award`), and the runner-up's TAG asks for the payment.
+4. if the winner has not paid when the contract's pay window (60 s) ends, the lot goes to the runner-up at its own last signed bid (`offerToRunnerUp`, then `award`), and the runner-up's TAG asks for the payment. `--walk-away` rehearses this: the winner is never asked to pay.
 
 The gateway screen shows each step under SOLD (`paynote`).
 
@@ -145,4 +145,5 @@ Red also blinks briefly every 2 s while a TAG is not ready.
 - Live auction (2026-12-11), 3-minute lot, both TAGs bidding against each other by hand: TAG 1 36 presses / 27 bids / 27 accepted, TAG 2 33 presses / 26 bids / 26 accepted, no refusals, sold to TAG 1 at 6300. Presses that sent no bid were made while that TAG already led. From a BID reaching the laptop to the TAG reporting YOU LEAD: 21 to 56 ms (median 34); the other TAG showed the new price after a median 34 ms. Bids from the two TAGs 78 ms apart were both taken in order.
 - Gateway firmware 3 (2026-12-12): `award` and `paynote`; `selftest` PASS, 21 checks.
 - Live auction with payment (2026-12-12): lot 7, 60 s, both TAGs bidding by hand: 24 bids, all accepted, sold to TAG 2 at 3400. The hammer was on chain 5 s later ([closeLot](https://sepolia.etherscan.io/tx/0x8c89e02bf53217de5515e63e6f741282906892b9dfe42d0a3ef3eb23a2b53ca3)); one BID press on TAG 2 paid 0.0034 ETH from its own wallet ([pay](https://sepolia.etherscan.io/tx/0x519826953ccc4f9265cb6bc861ebccaf488b349fa8acdddeb96eed0047bebe39)).
+- Runner-up, live (2026-12-12): lot 11, both TAGs bidding, sold to TAG 2 at 1600; TAG 2 walked away (`--walk-away`). After the pay window the contract gave the lot to TAG 1 at its own signed bid of 1500 ([offerToRunnerUp](https://sepolia.etherscan.io/tx/0x6c48adb63c5628f9e5de408538ea7027eb58196cab7315598c51006d86f0bafd)), the gateway moved YOU WON to TAG 1, and one press paid 0.0015 ETH from TAG 1's wallet ([pay](https://sepolia.etherscan.io/tx/0x004770248c04b66e59934b150aff1963b0c23556dcc4c4e643ec27678c06e17b)).
 - Not yet: Bluetooth messages are not authenticated, so someone in range could pose as the gateway and show a wrong lot on a TAG. Bids and payments are still safe: each is signed on the TAG for exactly what its screen shows, and the contract checks every signature.

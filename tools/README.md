@@ -9,7 +9,7 @@ tools/.venv/bin/pip install -r tools/requirements.txt
 
 | Tool | Needs | What it does |
 | --- | --- | --- |
-| `auctioneer.py` | gateway on USB | auction console; `selftest` (21 checks, no presses); `demo`: one live lot, then the hammer on Sepolia and the winner pays from its TAG |
+| `auctioneer.py` | gateway on USB | auction console; `selftest` (21 checks, no presses); `demo`: one live lot, then the hammer on Sepolia and the winner pays from its TAG (`--walk-away`: the runner-up pays instead) |
 | `settle.py` | Sepolia | the settlement steps used by `auctioneer.py`; `paytest`: one TAG over its XIAO's USB, win a lot and pay for it |
 | `chain.py` | Sepolia | `status`, `deploy`, `register`, `fund`, `seller`, `window` for BaoBidAuction, from the deployer wallet in `~/.baobid/deployer.json` |
 | `contract_test.py` | nothing | 20 tests of BaoBidAuction on a local chain (eth-tester): signatures, who may pay, exact amounts, runner-up |
@@ -22,4 +22,4 @@ tools/.venv/bin/pip install -r tools/requirements.txt
 
 `test_ethcore.py` and `contract_test.py` need no hardware and run on every push (`.github/workflows/ci.yml`).
 
-Sepolia RPC: `https://ethereum-sepolia-rpc.publicnode.com` by default; set `BAOBID_RPC` to use another.
+Sepolia RPC: `https://ethereum-sepolia-rpc.publicnode.com` by default; set `BAOBID_RPC` to use another. A public endpoint can answer from a node a block behind, so `settle.py` retries a gas estimate that reverts right after its own transaction for up to 30 s.

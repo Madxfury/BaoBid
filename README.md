@@ -86,7 +86,7 @@ sequenceDiagram
     L->>T: PAID lot ok
 ```
 
-If the winner does not pay within the contract's pay window (60 s), the laptop offers the lot to the runner-up at **its own** last signed bid (`offerToRunnerUp`), and the runner-up's TAG asks for the payment.
+If the winner does not pay within the contract's pay window (60 s), the laptop offers the lot to the runner-up at **its own** last signed bid (`offerToRunnerUp`), and the runner-up's TAG asks for the payment. `auctioneer.py demo --walk-away` rehearses this: the winner is never asked to pay.
 
 ## Proof: it runs on Sepolia
 
@@ -97,6 +97,9 @@ If the winner does not pay within the contract's pay window (60 s), the laptop o
 | TAG 2 wallet, made on the chip | [`0xAF5feA57…0289`](https://sepolia.etherscan.io/address/0xAF5feA571e53d2C3406d5357A6dA1bc441100289) |
 | Live two-TAG auction, lot 7: hammer posted on chain | [`closeLot`](https://sepolia.etherscan.io/tx/0x8c89e02bf53217de5515e63e6f741282906892b9dfe42d0a3ef3eb23a2b53ca3) |
 | … TAG 2 pays 0.0034 ETH from its own wallet | [`pay(7)`](https://sepolia.etherscan.io/tx/0x519826953ccc4f9265cb6bc861ebccaf488b349fa8acdddeb96eed0047bebe39) |
+| Runner-up, lot 11: TAG 2 wins at 1600 and walks away | [`closeLot`](https://sepolia.etherscan.io/tx/0x5313a7e95f9def94060ec5ed49b1742584d5783c658979a043faadc5c7a91fd4) |
+| … after the pay window the lot goes to TAG 1 at its own signed bid | [`offerToRunnerUp`](https://sepolia.etherscan.io/tx/0x6c48adb63c5628f9e5de408538ea7027eb58196cab7315598c51006d86f0bafd) |
+| … TAG 1 pays 0.0015 ETH from its own wallet | [`pay(11)`](https://sepolia.etherscan.io/tx/0x004770248c04b66e59934b150aff1963b0c23556dcc4c4e643ec27678c06e17b) |
 
 In that run both TAGs bid by hand for 60 seconds: 24 bids, all accepted in the order they reached the gateway. The hammer reached the chain 5 seconds after the close, and the payment was one press later.
 
