@@ -21,6 +21,7 @@ static void base(void)
     in.link_ok = true;
     in.title = "Vintage film camera";
     in.lot = 12; in.price = 1000; in.step = 100;
+    in.cap = 50000;
 }
 
 static void run(uint32_t ms)
@@ -71,6 +72,16 @@ int main(int argc, char **argv)
         screen_skip_intro();
         in.mode = SCR_OPEN; in.price = 1300; run(200);
         in.mode = SCR_LOST; in.price = 1500; run(2600);
+    } else if (!strcmp(scene, "claim")) {          /* tap-to-claim: ask, press, welcome */
+        screen_render(&in, T); screen_skip_intro(); run(1200);
+        in.claim = true; in.claim_name = "Sanskar"; in.claim_limit = 10000;
+        for (uint32_t left = 30000; left > 26000; left -= 40) { in.claim_left_ms = left; screen_render(&in, T); fwrite(fb, 1, sizeof fb, stdout); T += 40; }
+        in.claim = false; in.owner = "Sanskar"; in.cap = 10000; in.owner_changed_at = T;
+        run(5200);
+    } else if (!strcmp(scene, "owner")) {          /* a claimed TAG bidding, near its limit */
+        screen_skip_intro(); in.owner = "Sanskar"; in.cap = 1200;
+        in.mode = SCR_OPEN; count(30000, 20000, 1500);
+        in.price = 1200; in.over_cap = true; count(30000, 18500, 1500);
     } else if (!strcmp(scene, "nolink")) {
         screen_skip_intro(); in.link_ok = false; run(3000);
     }

@@ -8,6 +8,11 @@ before the auction and keep it running.
   python3 auctioneer.py selftest         checks the gateway and both TAGs, no presses
   python3 auctioneer.py demo             one lot; press BID on TAG 1 and TAG 2
   python3 auctioneer.py demo --seconds 90 --price 500 --step 50 --title "Brass lamp"
+  python3 auctioneer.py claim --tag 1 --name Sanskar --limit 0.01   ask TAG 1 to be claimed
+  python3 auctioneer.py claim --tag 1 --release                      ask TAG 1 to be freed
+  python3 auctioneer.py --site https://baobid.vercel.app              console that also passes on
+                                         claims made on the website (tap-to-claim); it signs in
+                                         to the site with the operator key in ~/.baobid/deployer.json
 
 demo also settles a SOLD lot on Sepolia (add --no-pay to skip): the winning
 signed bid is posted to BaoBidAuction, the winner's TAG asks for a BID press
@@ -22,6 +27,8 @@ Console commands (sent to the gateway as typed):
   cancel                                   call the lot off
   idle                                     clear the result from the screens
   time <seconds>                           set the time left on the open lot
+  claim <tag> <name> <limit ETH>           e.g. claim 1 Sanskar 0.01 (the TAG asks for a BID press)
+  release <tag>                            free a claimed TAG (BID press on the TAG)
   status, beep, help
   quit
 
@@ -30,11 +37,14 @@ are described in gateway/README.md.
 """
 
 import argparse
+import json
+import os
 import queue
 import re
 import sys
 import threading
 import time
+import urllib.request
 
 import serial
 
@@ -164,7 +174,7 @@ def describe(text, show_status=False):
 
 # ---------------------------------------------------------------- console
 
-def console(gw):
+def console(gw, relay=None):
     print(__doc__.split("Console commands")[1].split("Add -v")[0].strip("\n :"))
     print()
     typed = queue.Queue()
@@ -177,14 +187,131 @@ def console(gw):
     threading.Thread(target=reader, daemon=True).start()
     while True:
         gw.poll()
+        if relay:
+            relay_once(gw, relay)
         try:
             line = typed.get_nowait()
         except queue.Empty:
             continue
         if line in ("quit", "exit"):
             return 0
-        if line:
+        w = line.split()
+        if w and w[0] == "claim" and len(w) == 4 and w[1] in ("1", "2"):
+            claim(gw, int(w[1]), w[2], w[3])
+        elif w and w[0] == "release" and len(w) == 2 and w[1] in ("1", "2"):
+            claim(gw, int(w[1]), None, "0")
+        elif line:
             gw.send(line)
+
+
+# ---------------------------------------------------------------- claim
+
+CLAIMS_LOG = os.path.expanduser("~/.baobid/claims.jsonl")
+
+
+def save_claim(c):
+    """Keep every signed claim on the laptop too, one JSON line each."""
+    os.makedirs(os.path.dirname(CLAIMS_LOG), exist_ok=True)
+    with open(CLAIMS_LOG, "a") as f:
+        f.write(json.dumps({**c, "at": int(time.time())}) + "\n")
+
+
+class Relay:
+    """Claims made on the website: polled from <site>/api/relay, results posted back."""
+
+    def __init__(self, site):
+        self.site = site.rstrip("/")
+        self.acct = None
+        keyfile = os.path.expanduser("~/.baobid/deployer.json")
+        if os.path.exists(keyfile) and not re.match(r"https?://(localhost|127\.0\.0\.1)", self.site):
+            from eth_account import Account
+            self.acct = Account.from_key(json.load(open(keyfile))["key"])
+        self.next_poll = 0
+        self.warned = False
+
+    def auth(self):
+        """The operator's signature over "BaoBid relay <now>" (just "Bearer dev" for a local site)."""
+        if not self.acct:
+            return "Bearer dev"
+        from eth_account.messages import encode_defunct
+        ts = int(time.time())
+        sig = self.acct.sign_message(encode_defunct(text=f"BaoBid relay {ts}")).signature.hex()
+        return f"BaoBid {ts}.0x{sig.removeprefix('0x')}"
+
+    def call(self, method, body=None):
+        req = urllib.request.Request(self.site + "/api/relay", method=method,
+                                     data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"Authorization": self.auth(), "Content-Type": "application/json",
+                                              "User-Agent": "baobid-auctioneer"})
+        with urllib.request.urlopen(req, timeout=8) as res:
+            return json.loads(res.read())
+
+    def pending(self):
+        if time.time() < self.next_poll:
+            return []
+        self.next_poll = time.time() + 2
+        try:
+            out = self.call("GET")
+            self.warned = False
+            return out.get("pending", [])
+        except Exception as e:
+            if not self.warned:
+                print(f"website relay: {e} (retrying every 2 s)")
+                self.warned = True
+            return []
+
+    def report(self, req, status, detail=None, claim=None):
+        try:
+            self.call("POST", {"tag": req["tag"], "id": req["id"], "status": status, "detail": detail, "claim": claim})
+        except Exception as e:
+            print(f"website relay: could not report {status}: {e}")
+
+
+def relay_once(gw, relay):
+    for req in relay.pending():
+        who = req["name"] or "(release)"
+        print(f"website: claim for TAG {req['tag']} by {who}, limit {req['limit']} units")
+        relay.report(req, "sent")
+        out = claim(gw, req["tag"], req["name"] or None, str(req["limit"] / 1e6))
+        if isinstance(out, dict):
+            relay.report(req, "signed", claim={k: out[k] for k in ("name", "limit", "nonce", "sig")})
+        else:
+            relay.report(req, "busy" if "busy" in out else "declined" if "BID" in out else "failed", detail=out)
+
+
+def claim(gw, tag, name, limit_eth):
+    """Ask TAG `tag` to be claimed by `name` with a per-bid limit (name None = release).
+    The TAG shows the request and signs it only on a BID press; the signature is
+    checked against the TAG's own wallet. Returns the CLAIMED fields, or None."""
+    from settle import claim_signer, UNIT_WEI
+    from decimal import Decimal
+    limit = 0 if name is None else int(Decimal(limit_eth) * 10**18) // UNIT_WEI
+    gw.send(f"{tag} ADDR", show=False)
+    m = gw.wait_for(rf"^{tag}< ADDR (0x[0-9a-fA-F]{{40}}) .*claim=(\d+)", 5)
+    if not m:
+        print(f"TAG {tag}: no answer (is it switched on and READY?)")
+        return "the TAG did not answer"
+    wallet, last = m.group(1), int(m.group(2))
+    nonce = max(int(time.time()), last + 1)
+    word = name if name is not None else "-"
+    gw.send(f"{tag} CLAIM {nonce} {limit} {word}", show=False)
+    print(f"TAG {tag}: {'claim by ' + name if name else 'release'} sent; press BID on TAG {tag} within 30 s")
+    m = gw.wait_for(rf"^{tag}< (CLAIMED {nonce} (\d+) ([0-9a-f]{{128}}) (\S+)|CLAIMNO {nonce} \w+|ERR \S+.*)$", 35)
+    if not m or not m.group(1).startswith("CLAIMED"):
+        why = m.group(1) if m else "no answer"
+        print(f"TAG {tag}: claim not made ({why})")
+        return {"CLAIMNO": "nobody pressed BID in time" if "timeout" in why else "a lot opened first",
+                "ERR": "the TAG is busy with a lot" if "busy" in why else f"the TAG refused it ({why[4:]})"}.get(
+                    why.split()[0], "the TAG did not answer")
+    lim, sig, got = int(m.group(2)), m.group(3), m.group(4)
+    got = "" if got == "-" else got
+    ok = wallet in claim_signer(got, lim, nonce, sig) and got == (name or "") and lim == limit
+    print(f"TAG {tag}: {'PASS' if ok else 'FAIL'} claim signed by the TAG's wallet {wallet}: "
+          f"owner={got or '-'} limit={lim} units nonce={nonce}")
+    if ok:
+        save_claim({"tag": tag, "wallet": wallet, "name": got, "limit": lim, "nonce": nonce, "sig": sig})
+        return {"tag": tag, "wallet": wallet, "name": got, "limit": lim, "nonce": nonce, "sig": sig}
+    return "the signature did not match the TAG's wallet"
 
 
 # ---------------------------------------------------------------- selftest
@@ -425,7 +552,7 @@ def demo(gw, seconds, price, step, title, pay=True, walk_away=False):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("mode", nargs="?", default="console", choices=["console", "selftest", "demo"])
+    ap.add_argument("mode", nargs="?", default="console", choices=["console", "selftest", "demo", "claim"])
     ap.add_argument("--port", default="/dev/cu.usbserial-10")
     ap.add_argument("--seconds", type=int, default=60)
     ap.add_argument("--price", type=int, default=1000)
@@ -433,14 +560,26 @@ def main():
     ap.add_argument("--title", default="Vintage film camera")
     ap.add_argument("--no-pay", action="store_true", help="demo: skip the Sepolia payment")
     ap.add_argument("--walk-away", action="store_true", help="demo: the winner is not asked to pay, so the runner-up gets the lot")
+    ap.add_argument("--tag", type=int, choices=[1, 2], default=1, help="claim: which TAG")
+    ap.add_argument("--name", help="claim: the owner's name (1-12 of A-Z a-z 0-9 . _ -)")
+    ap.add_argument("--limit", default="0.01", help="claim: most the TAG may bid, in ETH")
+    ap.add_argument("--release", action="store_true", help="claim: free the TAG instead")
+    ap.add_argument("--site", help="console: pass on claims made on this website, e.g. https://baobid.vercel.app")
     ap.add_argument("-v", "--verbose", action="count", default=0)
     args = ap.parse_args()
     gw = Gateway(args.port, args.verbose)
     if args.mode == "selftest":
         sys.exit(selftest(gw))
+    if args.mode == "claim":
+        if not args.release and not args.name:
+            ap.error("claim needs --name (or --release)")
+        if gw.wait_for(rf"^GW TAG {args.tag} ready$", 30) is None:
+            print(f"TAG {args.tag} is not ready")
+            sys.exit(1)
+        sys.exit(0 if isinstance(claim(gw, args.tag, None if args.release else args.name, args.limit), dict) else 1)
     if args.mode == "demo":
         sys.exit(demo(gw, args.seconds, args.price, args.step, args.title, not args.no_pay, args.walk_away))
-    sys.exit(console(gw))
+    sys.exit(console(gw, Relay(args.site) if args.site else None))
 
 
 if __name__ == "__main__":

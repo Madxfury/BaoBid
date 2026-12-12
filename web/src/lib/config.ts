@@ -4,6 +4,8 @@ export const config = {
   chainName: "Sepolia",
   rpcUrl: process.env.NEXT_PUBLIC_SEPOLIA_RPC ?? "https://ethereum-sepolia-rpc.publicnode.com",
   contract: "0x202CbE1bD1c40774D0aDddDeBD436EBd257048eb" as const,
+  /** The contract's operator: the auctioneer's laptop. It also signs in to the tap-to-claim relay. */
+  operator: "0x157d42B2F09E65b096E013A20dC199CD326d19da" as const,
   deployBlock: 12317459n,
   deployTx: "0x2a63a7900699423d334c7b2ed8353c5614872410ab5e29185ac5837c3f5bd38c",
   explorer: "https://sepolia.etherscan.io",

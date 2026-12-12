@@ -41,8 +41,20 @@
  *                                          EIP-1559 Sepolia transaction from this TAG's wallet
  *                                          to BaoBidAuction, value = amount * 1e12 wei,
  *                                          data = pay(lot), with the nonce, gas and fees of PAY
- *   out  BOOT baobid-tag 10
- *   out  ADDR <0x address> new=<0/1> sign=<ms> cap=<units>   at boot and on ADDR
+ *   in   CLAIM <nonce> <limit> <name>      someone asks to own this TAG (only with no lot open):
+ *                                          the screen asks for a BID press within 30 s; name is
+ *                                          1-12 of A-Z a-z 0-9 . _ -, limit 100..cap units per
+ *                                          bid; name "-" with limit 0 releases the TAG. nonce
+ *                                          must be above the last claim's (no replays)
+ *   out  CLAIMED <nonce> <limit> <sig> <name>   after the BID press: sig (128 hex, low s) over
+ *                                          the EIP-712 digest of Claim(name, limitWei =
+ *                                          limit * 1e12, nonce); saved in RRAM, so the owner
+ *                                          and limit survive power-off and reflashing
+ *   out  CLAIMNO <nonce> timeout|lot       the claim was not confirmed
+ *   out  BOOT baobid-tag 11
+ *   out  ADDR <0x address> new=<0/1> sign=<ms> cap=<units> limit=<units> owner=<name|-> claim=<nonce>
+ *                                          at boot, on ADDR and after a claim; limit = the
+ *                                          owner's per-bid limit (cap when unclaimed)
  *   out  BID <lot> <amount> <nonce> <sig>  only after a BID press; sig = 128 hex
  *                                          (r || s, low s) over the EIP-712 digest of
  *                                          Bid(lotId, amountWei = amount * 1e12)
@@ -87,7 +99,7 @@
 #include "eth/ethcore.c"
 #include "eth/wallet.c"
 
-#define FW_VERSION "10"
+#define FW_VERSION "11"
 
 #define LED_PORT   GPIO_PORT_B
 #define LED_PIN    1
@@ -108,6 +120,9 @@
 #define MAX_PRICE        1000000000u
 #define MAX_LEFT_S       86400u  /* longest countdown accepted: one day */
 #define SPEND_CAP        50000u  /* never sign a bid above this: 50000 units = 0.05 ETH */
+#define CLAIM_MS         30000u  /* a claim waits this long for the BID press */
+#define CLAIM_MIN        100u    /* smallest per-bid limit an owner may set (0.0001 ETH) */
+#define CLAIM_ADDR       (RRAM_USER_BASE + 0x100u)   /* owner record, apart from the key's pages */
 #define PAY_MAX_GAS      400000u                  /* gas limit a payment may ask for */
 #define PAY_MAX_FEE      200000000000ULL          /* 200 gwei per gas, at most */
 #define PAY_MAX_GAS_COST 4000000000000000ULL      /* gas x fee: at most 0.004 ETH on top of the price */
@@ -433,9 +448,79 @@ static int      wallet_rc = 1;        /* 1 = not started, 0 = ready, < 0 = error
 static int      wallet_new;
 static uint32_t wallet_sign_ms;
 
+/* ===================== owner (tap-to-claim) ===================== */
+
+/* The owner record in RRAM: magic, last claim nonce, per-bid limit, name,
+ * and the first 8 bytes of keccak(the 32 bytes before it). */
+struct owner_rec { uint8_t magic[8]; uint32_t nonce; uint32_t limit; char name[16]; uint8_t check[8]; };
+#define OWNER_MAGIC "BAOBIDO1"
+
+static char     owner_name[13];       /* "" = nobody has claimed this TAG */
+static uint32_t owner_limit;          /* per-bid limit in units; 0 = unclaimed (SPEND_CAP applies) */
+static uint32_t owner_nonce;          /* nonce of the last claim or release */
+/* a claim waiting for its BID press */
+static bool     claim_pending;
+static uint32_t claim_nonce, claim_limit;
+static char     claim_name[13];
+static uint64_t claim_until;
+static uint64_t owner_changed_at;     /* for the welcome animation */
+
+/* The most this TAG will bid: the owner's limit, never above SPEND_CAP. */
+static uint32_t bid_cap(void)
+{
+    return owner_limit && owner_limit < SPEND_CAP ? owner_limit : SPEND_CAP;
+}
+
+static void owner_check(const struct owner_rec *r, uint8_t out[8])
+{
+    uint8_t h[32];
+    keccak256((const uint8_t *)r, 32, h);
+    for (int i = 0; i < 8; i++) out[i] = h[i];
+}
+
+static void owner_load(void)
+{
+    struct owner_rec r;
+    uint8_t c[8];
+    rram_read(CLAIM_ADDR, (uint8_t *)&r, sizeof(r));
+    for (int i = 0; i < 8; i++) if (r.magic[i] != (uint8_t)OWNER_MAGIC[i]) return;
+    owner_check(&r, c);
+    for (int i = 0; i < 8; i++) if (c[i] != r.check[i]) return;
+    r.name[12] = 0;
+    copy_max(owner_name, r.name, 12);
+    owner_limit = r.limit <= SPEND_CAP ? r.limit : SPEND_CAP;
+    owner_nonce = r.nonce;
+}
+
+static bool owner_save(const char *name, uint32_t limit, uint32_t nonce)
+{
+    struct owner_rec r, back;
+    for (uint32_t i = 0; i < sizeof(r); i++) ((uint8_t *)&r)[i] = 0;
+    for (int i = 0; i < 8; i++) r.magic[i] = (uint8_t)OWNER_MAGIC[i];
+    r.nonce = nonce;
+    r.limit = limit;
+    copy_max(r.name, name, 12);
+    owner_check(&r, r.check);
+    if (rram_write(CLAIM_ADDR, (const uint8_t *)&r, sizeof(r)) != 0) return false;
+    rram_read(CLAIM_ADDR, (uint8_t *)&back, sizeof(back));
+    for (uint32_t i = 0; i < sizeof(r); i++) if (((uint8_t *)&r)[i] != ((uint8_t *)&back)[i]) return false;
+    return true;
+}
+
+static bool name_ok(const char *n)
+{
+    uint32_t len = 0;
+    for (; n[len]; len++) {
+        char c = n[len];
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+              c == '.' || c == '_' || c == '-')) return false;
+    }
+    return len >= 1 && len <= 12;
+}
+
 static void send_addr(void)
 {
-    char out[100];
+    char out[160];
     if (wallet_rc != 0) {
         out[0] = 0; cat(out, "ERR wallet "); cat_uint(out, (uint32_t)(-wallet_rc)); cat(out, "\n");
         link_send(out);
@@ -446,6 +531,9 @@ static void send_addr(void)
     cat(out, " new="); cat_uint(out, (uint32_t)wallet_new);
     cat(out, " sign="); cat_uint(out, wallet_sign_ms);
     cat(out, " cap="); cat_uint(out, SPEND_CAP);
+    cat(out, " limit="); cat_uint(out, bid_cap());
+    cat(out, " owner="); cat(out, owner_name[0] ? owner_name : "-");
+    cat(out, " claim="); cat_uint(out, owner_nonce);
     cat(out, "\n");
     link_send(out);
 }
@@ -493,6 +581,25 @@ static void handle_line(char *line, uint64_t now)
         return;
     }
 
+    if (str_eq(cmd, "CLAIM")) {
+        uint32_t no, lim;
+        char *a = next_word(&p), *b = next_word(&p), *n = next_word(&p);
+        bool release = str_eq(n, "-");
+        if (!parse_u32(a, 0xFFFFFFFFu, &no) || !parse_u32(b, SPEND_CAP, &lim) ||
+            (release ? lim != 0 : (!name_ok(n) || lim < CLAIM_MIN))) { send_err("CLAIM"); return; }
+        if (wallet_rc != 0) { send_err("claim nowallet"); return; }
+        if (state != ST_IDLE) { send_err("claim busy"); return; }
+        if (no <= owner_nonce) { send_err("claim nonce"); return; }
+        if (release && !owner_name[0]) { send_err("claim unowned"); return; }
+        claim_nonce = no;
+        claim_limit = lim;
+        copy_max(claim_name, release ? "" : n, 12);
+        claim_until = now + CLAIM_MS;
+        claim_pending = true;
+        dirty = true;
+        return;
+    }
+
     if (str_eq(cmd, "LOT")) {
         uint32_t id, pr, st;
         char *a = next_word(&p), *b = next_word(&p), *c = next_word(&p);
@@ -500,6 +607,12 @@ static void handle_line(char *line, uint64_t now)
             !parse_u32(c, MAX_PRICE, &st) || st == 0 || pr > MAX_PRICE - st) {
             send_err("LOT");
             return;
+        }
+        if (claim_pending) {                  /* a lot comes first: drop the claim */
+            char out[40] = "CLAIMNO ";
+            cat_uint(out, claim_nonce); cat(out, " lot\n");
+            link_send(out);
+            claim_pending = false;
         }
         lot_id = id; price = pr; step = st; leading = false; ends_at = 0; lot_total_ms = 0; pay_state = PAY_NONE;
         copy_max(lot_title, *p ? p : "(no title)", 42);
@@ -590,7 +703,7 @@ static void handle_line(char *line, uint64_t now)
             return;
         }
         if (!ours || state != ST_WON) { send_err("pay notwon"); return; }
-        if (amt != price || amt > SPEND_CAP) { send_err("pay amount"); return; }
+        if (amt != price || amt > bid_cap()) { send_err("pay amount"); return; }
         if (tip > fee || gas < 21000u || gas * fee > PAY_MAX_GAS_COST) { send_err("pay gas"); return; }
         if (pay_state == PAY_DONE) { send_err("pay done"); return; }
         pay_nonce = n; pay_gas = gas; pay_fee = fee; pay_tip = tip;
@@ -626,11 +739,40 @@ static void handle_line(char *line, uint64_t now)
     send_err("cmd");
 }
 
+/* The BID press that confirms a claim: sign it, save it, tell the gateway. */
+static void confirm_claim(uint64_t now)
+{
+    static const char hx[] = "0123456789abcdef";
+    uint8_t digest[32], sig[64];
+    claim_pending = false;
+    eth_claim_digest(claim_name, claim_limit, claim_nonce, digest);
+    if (wallet_sign(digest, sig) != WALLET_OK) { set_notice("Signing failed", now); return; }
+    if (!owner_save(claim_name, claim_limit, claim_nonce)) { send_err("claim save"); set_notice("Could not save", now); return; }
+    copy_max(owner_name, claim_name, 12);
+    owner_limit = claim_limit;
+    owner_nonce = claim_nonce;
+    owner_changed_at = now;
+    char out[220] = "CLAIMED ";
+    cat_uint(out, claim_nonce); cat(out, " ");
+    cat_uint(out, claim_limit); cat(out, " ");
+    char *h = out + str_len(out);
+    for (int i = 0; i < 64; i++) { *h++ = hx[sig[i] >> 4]; *h++ = hx[sig[i] & 15]; }
+    *h = 0;
+    cat(out, " ");
+    cat(out, owner_name[0] ? owner_name : "-");
+    cat(out, "\n");
+    link_send(out);
+    send_addr();
+    dirty = true;
+}
+
 static void on_bid_press(uint64_t now)
 {
-    if (state == ST_OPEN && !leading && wallet_rc != 0) {
+    if (claim_pending && state == ST_IDLE) {
+        confirm_claim(now);
+    } else if (state == ST_OPEN && !leading && wallet_rc != 0) {
         set_notice("No wallet: no bids", now);
-    } else if (state == ST_OPEN && !leading && price + step > SPEND_CAP) {
+    } else if (state == ST_OPEN && !leading && price + step > bid_cap()) {
         set_notice("Over your limit", now);
     } else if (state == ST_OPEN && !leading) {
         static const char hx[] = "0123456789abcdef";
@@ -700,7 +842,14 @@ static bool draw(uint64_t now)
     in.pay = (uint8_t)pay_state;                     /* same order as enum scr_pay */
     in.leading = leading;
     in.link_ok = last_rx_at && (now - last_rx_at) < LINK_LOST_MS;
-    in.over_cap = price + step > SPEND_CAP;
+    in.over_cap = price + step > bid_cap();
+    in.cap = bid_cap();
+    in.owner = owner_name[0] ? owner_name : 0;
+    in.owner_changed_at = (uint32_t)owner_changed_at;
+    in.claim = claim_pending && state == ST_IDLE;
+    in.claim_name = claim_name;
+    in.claim_limit = claim_limit;
+    in.claim_left_ms = in.claim && claim_until > now ? (uint32_t)(claim_until - now) : 0;
     in.name = tag_name;
     in.addr = wallet_rc == 0 ? wallet_address_text() : 0;
     in.wallet_err = wallet_rc;
@@ -765,6 +914,7 @@ int main(void)
         int created = 0;
         wallet_rc = wallet_init(&created, &wallet_sign_ms);
         wallet_new = created;
+        owner_load();
         send_addr();
     }
 
@@ -832,6 +982,20 @@ int main(void)
             cat(msg, " lag="); cat_uint(msg, now >= at ? (uint32_t)(now - at) : 0u);
             cat(msg, "\n");
             link_send(msg);
+        }
+
+        /* ---- claim with no BID press ---- */
+        if (claim_pending && now >= claim_until) {
+            char out[40] = "CLAIMNO ";
+            cat_uint(out, claim_nonce); cat(out, " timeout\n");
+            link_send(out);
+            claim_pending = false;
+            set_notice("Claim cancelled", now);
+        }
+        if (claim_pending) {                 /* the claim screen's timer bar moves */
+            static uint32_t shown_claim_s;
+            uint32_t cs = (uint32_t)((claim_until - now) / 250u);
+            if (cs != shown_claim_s) { shown_claim_s = cs; dirty = true; }
         }
 
         /* ---- bid with no answer ---- */

@@ -22,6 +22,7 @@ static void base(void)
     in.title = "Vintage film camera";
     in.lot = 12; in.price = 1000; in.step = 100; in.leader = -1;
     in.note = "";
+    in.owner[0] = ""; in.owner[1] = "";
 }
 
 static void run(uint32_t ms)
@@ -70,6 +71,16 @@ int main(int argc, char **argv)
         in.note = "TAG 1: BID to pay"; run(1600);
         in.note = "paying on Sepolia..."; run(1600);
         in.note = "PAID 0.0013 ETH"; run(2000);
+    } else if (!strcmp(scene, "owners")) {       /* both TAGs claimed: names in place of TAG 1 / TAG 2 */
+        G.started = true; G.boot_done = true;
+        in.owner[0] = "Sanskar"; in.owner[1] = "Dana";
+        in.tag[1] = GW_T_LINKING; run(1400);
+        in.tag[1] = GW_T_READY; run(1400);
+        in.phase = GW_OPEN; uint32_t total = 30000, left = 9000;
+        in.price = 1100; in.leader = 0; count(total, left, 1600); left -= 1600;
+        in.price = 1200; in.leader = 1; count(total, left, 1600); left -= 1600;
+        in.price = 1300; in.leader = 0; count(total, left, 1600);
+        in.phase = GW_SOLD; run(4800);
     } else if (!strcmp(scene, "unsold")) {
         G.started = true; G.boot_done = true;
         in.phase = GW_OPEN; run(200);

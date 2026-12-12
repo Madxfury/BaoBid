@@ -47,6 +47,7 @@ struct TagView {
   uint32_t lines = 0, links = 0, drops = 0, fails = 0, resyncs = 0;
   uint8_t mismatches = 0;    // heartbeats in a row that disagree with the auction
   char st[8] = "";           // Dabao screen state from HB / ST
+  char owner[13] = "";       // who claimed the TAG (from its ADDR line), "" = nobody
   TagState state = SEARCHING;
 };
 
@@ -305,6 +306,7 @@ void onTagLine(int t, const char *text, uint32_t now) {
       if (first) {
         usb("GW HELLO %d %s", t + 1, mac);
         syncTag(t, now);
+        sendTo(t, "ADDR");     // learn the TAG's owner
       }
     } else {
       usb("GW WRONG %d got \"%s\", expected %s %s; dropping it", t + 1, text + 6, cfg::TAGS[t].name, cfg::TAGS[t].mac);
@@ -325,6 +327,15 @@ void onTagLine(int t, const char *text, uint32_t now) {
     size_t n = 0;
     while (s[n] && s[n] != ' ' && n + 1 < sizeof(v.st)) { v.st[n] = s[n]; n++; }
     v.st[n] = 0;
+  } else if (!strncmp(text, "ADDR ", 5)) {
+    char o[13] = "";
+    if (field(text, "owner", o, sizeof(o))) {
+      if (!strcmp(o, "-")) o[0] = 0;
+      if (strcmp(o, v.owner)) {
+        strcpy(v.owner, o);
+        usb("GW OWNER %d %s", t + 1, o[0] ? o : "-");
+      }
+    }
   } else if (!strncmp(text, "BOOT ", 5)) {
     syncTag(t, now);    // the Dabao just started (TAG switched on)
   }
@@ -518,6 +529,7 @@ void draw(uint32_t now) {
   in.left_ms = open && !auction::timeUp(lot, now) ? lot.endsAt - now : 0;
   in.total_ms = open ? lotTotalMs : 0;
   in.note = payNote;
+  for (int t = 0; t < 2; t++) in.owner[t] = t < cfg::NTAGS ? tv[t].owner : "";
   gw_render(&in, now);
   memcpy(oled.fb, fb, sizeof(oled.fb));
 }

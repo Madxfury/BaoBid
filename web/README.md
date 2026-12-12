@@ -1,7 +1,8 @@
 # BaoBid website
 
-The public face of BaoBid, at [baobid.vercel.app](https://baobid.vercel.app). It has no backend and no database:
-your browser reads the BaoBidAuction contract on Ethereum Sepolia directly and refreshes every 20 seconds.
+The public face of BaoBid, at [baobid.vercel.app](https://baobid.vercel.app). Everything about lots and payments is
+read by your browser straight from the BaoBidAuction contract on Ethereum Sepolia, refreshed every 20 seconds. The only
+server part is the tap-to-claim relay (below).
 
 | Page | What it shows |
 | --- | --- |
@@ -9,6 +10,7 @@ your browser reads the BaoBidAuction contract on Ethereum Sepolia directly and r
 | `/lots` | Every `LotClosed` event, with its status: paid, waiting, offered to the runner-up, or not paid |
 | `/lots/[id]` | One lot's timeline: hammer, runner-up offer and payment, each linked to its transaction |
 | `/tags` | TAG 1 and TAG 2: the wallet each Dabao made for itself, its balance and what it paid |
+| `/tags/[n]` | The page a TAG's NFC sticker opens: owner (checked against the chip's signature), wallet, balance, history, and the form to claim or release it |
 | `/contract` | Address, verification, live settings, functions and the EIP-712 type a TAG signs |
 
 ## Run it
@@ -35,9 +37,28 @@ contract address, deploy block and explorer links live in `src/lib/config.ts`.
 `src/lib/oled.ts` draws the gateway's 128x64 screen the way `gateway/baobid_gateway/oled.h` does, with the same 5x7 font
 (`src/lib/font5x7.ts`, ported from `font5x7.h`).
 
+## Tap-to-claim relay
+
+A claim made on `/tags/[n]` has to reach a TAG that only the auctioneer's laptop can talk to. Three route handlers carry it:
+
+| Route | Who calls it | |
+| --- | --- | --- |
+| `POST /api/tags/[n]/claim` | the claim form | `{ name, limit }` (limit in auction units) or `{ release: true }`; one request per TAG at a time |
+| `GET /api/tags/[n]` | the TAG page, every second while a request is open | the signed owner record and the open request |
+| `GET` / `POST /api/relay` | `tools/auctioneer.py --site <url>` on the laptop | requests to send to the TAGs, and what each TAG did; the laptop signs in with the contract operator's key (`Authorization: BaoBid <time>.<signature>`), so the server keeps no secret |
+
+The laptop sends `CLAIM` through the gateway, the TAG asks for a BID press and signs an EIP-712 `Claim`, the laptop checks
+the signature and posts it back. The page shows an owner only when that signature recovers to the TAG's wallet from the
+contract's `TagRegistered` event, so neither the database nor the relay can invent one.
+
+Requests and owners are kept in a Redis database (Upstash, over its REST API). Without one, as with `npm run dev`, they
+live in the server's memory and the relay accepts `Bearer dev`.
+
 ## Deploying on Vercel
 
-Import the repository and set **Root Directory** to `web`. No environment variables are needed.
+Import the repository and set **Root Directory** to `web`. For tap-to-claim, also add an Upstash Redis database in the
+project's **Storage** tab and connect it to the project (that sets `KV_REST_API_URL` and `KV_REST_API_TOKEN`), then
+redeploy.
 
 ## Credits
 
