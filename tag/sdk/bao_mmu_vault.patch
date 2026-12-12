@@ -1,0 +1,142 @@
+diff --git a/bao_flash.sh b/bao_flash.sh
+index aa5c6a7..851491d 100644
+--- a/bao_flash.sh
++++ b/bao_flash.sh
+@@ -355,7 +355,7 @@ do_build_mmu() {
+     local EXTRA_OBJS=""
+     local SDK_OBJS=""
+     local MCFLAGS="$CFLAGS -DBAO_MMU=1"
+-    local MINC="$INC -Isrc/mmu"
++    local MINC="$INC -Isrc/mmu -I$EXAMPLE_DIR"
+     local f
+     local obj
+     local side
+@@ -373,7 +373,7 @@ do_build_mmu() {
+ 
+     echo "[1/4] Assembling startup and service stubs ..."
+     ${CROSS}gcc $ARCH -g -DBAO_MMU=1 -c -o build/mmu_crt0.o src/runtime/crt0_mmu.S
+-    ${CROSS}gcc $ARCH -g -DBAO_MMU=1 -Isrc/mmu -c -o build/mmu_stubs.o src/mmu/bao_mmu_stubs.S
++    ${CROSS}gcc $ARCH -g -DBAO_MMU=1 -Isrc/mmu -I"$EXAMPLE_DIR" -c -o build/mmu_stubs.o src/mmu/bao_mmu_stubs.S
+ 
+     echo "[2/4] Compiling SDK (machine mode drivers as msvc_*.o) ..."
+     for f in $SDK_SRCS src/mmu/bao_mmu.c; do
+@@ -393,6 +393,15 @@ do_build_mmu() {
+         SDK_OBJS="$SDK_OBJS $obj"
+     done
+ 
++    # the application's own machine mode services (bao_mmu_services.h)
++    for f in "$EXAMPLE_DIR"/mside/*.c; do
++        if [ -f "$f" ]; then
++            obj="build/msvc_app_$(basename "${f%.c}").o"
++            ${CROSS}gcc $ARCH $MCFLAGS $MINC -include src/mmu/bao_mmu_mside.h -c -o "$obj" "$f"
++            SDK_OBJS="$SDK_OBJS $obj"
++        fi
++    done
++
+     echo "[3/4] Compiling $EXAMPLE ..."
+ 
+     for f in "$EXAMPLE_DIR"/*.c; do
+diff --git a/src/mmu/bao_mmu.c b/src/mmu/bao_mmu.c
+index c2339fa..8ac91b7 100644
+--- a/src/mmu/bao_mmu.c
++++ b/src/mmu/bao_mmu.c
+@@ -104,7 +104,12 @@ enum {
+     BAO_MMU_G_CGU,
+     BAO_MMU_G_WDT,
+     BAO_MMU_G_RTC,
+-    BAO_MMU_GROUPS
++    BAO_MMU_GROUPS,
++    /* The application's vault services (bao_mmu_services.h) share the SCE
++     * group's table, which also maps the vault: one table fewer, and the
++     * SCE drivers that run there are SDK code whose pointer arguments are
++     * checked against the supervisor table, which never maps the vault. */
++    BAO_MMU_G_VAULT = BAO_MMU_G_SCE
+ };
+ 
+ typedef struct {
+@@ -132,17 +137,30 @@ static const mmu_range_t s_periph[] = {
+     { 0xE001C000u, 0xE001D000u, MAP_RW },   /* TIMER0 */
+ };
+ 
++/* The vault: runtime storage pages that only the SCE/VAULT table maps
++ * (bao_mmu_services.h). Without BAO_MMU_VAULT_START there is none, and
++ * the SCE table is the stock one. */
++#ifndef BAO_MMU_VAULT_START
++#define BAO_MMU_VAULT_START RUNTIME_STORAGE_START
++#define BAO_MMU_VAULT_END   RUNTIME_STORAGE_START
++#endif
++
+ static const mmu_range_t s_group_sce[] = {
+     { 0x40020000u, 0x40023000u, MAP_RW },   /* SCE RAM segments 0x0000 to 0x23FF */
+     { 0x40028000u, 0x40029000u, MAP_RW },   /* SCE_GLBSFR */
+     { 0x40029000u, 0x4002A000u, MAP_RW },   /* SCEDMA */
+     { 0x4002B000u, 0x40030000u, MAP_RW },   /* COMBOHASH, PKE, AES, TRNG, ALU */
+     { 0x40040000u, 0x40041000u, MAP_RW },   /* SYSCTRL (PKE clock) */
++#if BAO_MMU_VAULT_END > BAO_MMU_VAULT_START
++    { 0x40000000u, 0x40001000u, MAP_RW },   /* RRC, for the vault's own RRAM writes (rram.c) */
++    { RUNTIME_STORAGE_START, RUNTIME_STORAGE_END, MAP_RW },  /* runtime storage, vault included */
++#endif
+ };
+ 
+ static const mmu_range_t s_group_rram[] = {
+     { 0x40000000u, 0x40001000u, MAP_RW },   /* RRC: RRC_CR, written only */
+-    { RUNTIME_STORAGE_START, RUNTIME_STORAGE_END, MAP_RW },  /* RRAM_USER_BASE to RRAM_USER_TOP */
++    { RUNTIME_STORAGE_START, BAO_MMU_VAULT_START, MAP_RW },  /* RRAM_USER_BASE to RRAM_USER_TOP, */
++    { BAO_MMU_VAULT_END, RUNTIME_STORAGE_END, MAP_RW },      /* less the vault */
+ };
+ 
+ static const mmu_range_t s_group_cgu[] = {
+@@ -329,7 +347,8 @@ void bao_mmu_init(void)
+ 
+     s_app_root = new_table();
+     map_range(s_app_root, (uint32_t)_program_start, (uint32_t)_image_end, MAP_RX);
+-    map_range(s_app_root, RUNTIME_STORAGE_START, RUNTIME_STORAGE_END, MAP_RO);
++    map_range(s_app_root, RUNTIME_STORAGE_START, BAO_MMU_VAULT_START, MAP_RO);
++    map_range(s_app_root, BAO_MMU_VAULT_END, RUNTIME_STORAGE_END, MAP_RO);
+     map_range(s_app_root, (uint32_t)_main_stack_bottom, (uint32_t)_main_stack_top, MAP_RW);
+     map_range(s_app_root, (uint32_t)_trap_stack_bottom, (uint32_t)_s_data_end, MAP_RW);
+     map_range(s_app_root, (uint32_t)_mmu_tables_start, (uint32_t)_mmu_tables_end, MAP_RO);
+@@ -356,6 +375,11 @@ void bao_mmu_init(void)
+         any_mapped(s_app_root, SECURITY_START, IFR_END) ||
+         any_mapped(s_app_root, 0x60FFF000u, (uint32_t)_m_region_end))
+         fail("supervisor table maps a forbidden page");
++    for (g = 0; g < BAO_MMU_GROUPS; g++)
++        if (g != BAO_MMU_G_VAULT && any_mapped(s_group_root[g], BAO_MMU_VAULT_START, BAO_MMU_VAULT_END))
++            fail("a table other than the SCE/vault one maps the vault");
++    if (any_mapped(s_app_root, BAO_MMU_VAULT_START, BAO_MMU_VAULT_END))
++        fail("supervisor table maps the vault");
+     for (g = 0; g < BAO_MMU_GROUPS; g++)
+         if (any_mapped(s_group_root[g], BOOT_START, BOOT_END) ||
+             any_mapped(s_group_root[g], SECURITY_START, IFR_END) ||
+diff --git a/src/mmu/bao_mmu_services.h b/src/mmu/bao_mmu_services.h
+index a5f5e8d..3d284f9 100644
+--- a/src/mmu/bao_mmu_services.h
++++ b/src/mmu/bao_mmu_services.h
+@@ -122,6 +122,26 @@
+     X(rtc_alarm_fired,           RTC,  0x00, 0x00, 0x00, 0x00)                  \
+     X(rtc_clear_alarm,           RTC,  0x00, 0x00, 0x00, 0x00)                  \
+     X(rtc_alarm_wake,            RTC,  0x00, 0x00, 0x00, 0x00)                  \
+-    X(power_down,                RTC,  0x00, 0x00, 0x00, 0x00)
++    X(power_down,                RTC,  0x00, 0x00, 0x00, 0x00)                  \
++    BAO_MMU_APP_SERVICES(X)
++
++/*
++ * An application may add machine mode services of its own: a header named
++ * bao_mmu_app.h in its folder (bao_flash.sh puts the folder on the include
++ * path) defines BAO_MMU_APP_SERVICES(X) with lines like the ones above, and
++ * the C files in its mside/ folder, compiled as machine mode objects, hold
++ * the functions, named bao_m_<name>. The group VAULT (bao_mmu.c, the SCE
++ * table) is for them: the SCE, the RRAM controller and all of runtime
++ * storage, including the pages BAO_MMU_VAULT_START to BAO_MMU_VAULT_END
++ * that bao_mmu_app.h may name, which are then left out of every other table.
++ */
++#if defined(__has_include)
++#if __has_include("bao_mmu_app.h")
++#include "bao_mmu_app.h"
++#endif
++#endif
++#ifndef BAO_MMU_APP_SERVICES
++#define BAO_MMU_APP_SERVICES(X)
++#endif
+ 
+ #endif

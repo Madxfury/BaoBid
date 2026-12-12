@@ -11,8 +11,8 @@ export function SiteFooter() {
           <PaddleMark className="size-9 shrink-0" />
           <div className="max-w-sm">
             <p>
-              BaoBid runs live auctions from hardware-wallet paddles. Every hammer and every payment is a Sepolia transaction, and
-              this site reads them straight from the chain.
+              BaoBid runs anonymous live auctions from hardware-wallet TAGs. Every hammer and every payment is a Sepolia
+              transaction, and this site reads them straight from the chain.
             </p>
             <p className="mt-3 text-xs text-ink-3">© 2026 Sanskar Parab · MIT License</p>
           </div>

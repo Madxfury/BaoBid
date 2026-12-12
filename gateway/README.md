@@ -18,7 +18,7 @@ cc -O2 -o gwpreview gateway/preview/preview.c
 python3 tag/dabao/preview/make_gifs.py ./gwpreview docs/screens --prefix=gateway
 ```
 
-![gateway switch-on and lobby](../docs/screens/gateway-boot.gif) ![gateway bidding](../docs/screens/gateway-bid.gif) ![gateway SOLD](../docs/screens/gateway-sold.gif) ![claimed TAGs show their owners' names](../docs/screens/gateway-owners.gif)
+![gateway switch-on and lobby](../docs/screens/gateway-boot.gif) ![gateway bidding](../docs/screens/gateway-bid.gif) ![gateway SOLD](../docs/screens/gateway-sold.gif)
 
 ## Hardware
 
@@ -123,7 +123,6 @@ Gateway to laptop:
 | `GW HELLO <n> <mac>` | TAG n's identity checked |
 | `GW WRONG <n> ...` | HELLO did not match `config.h`; the link is dropped |
 | `GW TAG <n> searching\|linking\|linked\|ready\|off` | TAG n's state changed |
-| `GW OWNER <n> <name\|->` | TAG n was claimed by `name` (from its `ADDR` line; the gateway asks for it on each link). Screens then say `Sanskar LEADS` and show the name on SOLD in place of `TAG n` |
 | `GW LOT <lot> open price=<p> step=<s> secs=<t> title=<title>` | lot opened |
 | `GW BID <lot> <n> <amount> ACK [repeat]` | TAG n's bid accepted |
 | `GW BID <lot> <n> <amount> NAK stale\|leading <price>` / `NAK closed` | TAG n's bid refused |
@@ -159,4 +158,5 @@ Red also blinks briefly every 2 s while a TAG is not ready.
 - Runner-up, live (2026-12-12): lot 11, both TAGs bidding, sold to TAG 2 at 1600; TAG 2 walked away (`--walk-away`). After the pay window the contract gave the lot to TAG 1 at its own signed bid of 1500 ([offerToRunnerUp](https://sepolia.etherscan.io/tx/0x6c48adb63c5628f9e5de408538ea7027eb58196cab7315598c51006d86f0bafd)), the gateway moved YOU WON to TAG 1, and one press paid 0.0015 ETH from TAG 1's wallet ([pay](https://sepolia.etherscan.io/tx/0x004770248c04b66e59934b150aff1963b0c23556dcc4c4e643ec27678c06e17b)).
 - Gateway firmware 4 (2026-12-12): the animated screens above, 30 frames a second with only changed columns sent. Live lot 13 with both TAGs: 5 bids, all accepted, sold to TAG 1 at 1500 and paid from its wallet.
 - Gateway firmware 5 (2026-12-12): asks each TAG for its owner on link-up (`GW OWNER`) and shows names in place of TAG 1 / TAG 2.
+- Gateway firmware 6 (2026-12-13), anonymous bidding: the room's screen only ever says `TAG 1` / `TAG 2` (`TAG 1 LEADS`, `TAG 1 WINS`), never an owner's name. The `GW OWNER` line and the `ADDR` request on link-up are gone, and from TAG firmware 13 the TAGs no longer send their owner's name anyway.
 - Not yet: Bluetooth messages are not authenticated, so someone in range could pose as the gateway and show a wrong lot on a TAG. Bids and payments are still safe: each is signed on the TAG for exactly what its screen shows, and the contract checks every signature.

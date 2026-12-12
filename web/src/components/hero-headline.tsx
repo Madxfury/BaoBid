@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, type PointerEvent } from "react";
 
-const LINES = ["Hold a paddle.", "Press to bid.", "Press to pay."];
+const LINES = ["No name.", "Press to bid.", "Press to pay."];
 
 export function HeroHeadline() {
   const heading = useRef<HTMLHeadingElement>(null);

@@ -30,6 +30,7 @@ struct scr_in {
     const char *name;        /* "TAG 1" */
     const char *addr;        /* "0x..." EIP-55, or 0 when there is no wallet */
     int         wallet_err;  /* shown when addr is 0 */
+    bool        keccak_hw;   /* Keccak runs on the chip's hash engine (it passed its self-test) */
     const char *title;       /* lot title */
     const char *notice;      /* one-line notice, or 0 */
     uint32_t    lot, price, step, my_bid;
@@ -41,6 +42,8 @@ struct scr_in {
     bool        claim;       /* a claim is waiting for the BID press */
     const char *claim_name;  /* "" = a release */
     uint32_t    claim_limit, claim_left_ms;
+    const uint8_t *claim_digest;   /* EIP-712 Digest of the waiting claim (32 bytes), or 0 */
+    const uint8_t *pay_digest;     /* ERC-8213 Calldata Digest of pay(lot) (32 bytes), or 0 */
 };
 
 /* ===================== what changed, and when ===================== */
@@ -59,7 +62,10 @@ static struct {
     uint32_t pay_at;
 } A;
 
-#define BOOT_MS 4400u
+/* Switch-on: the intro (3.2 s), then the name card writes itself in
+ * (about 1.3 s) and stays long enough to read before it slides away. */
+#define CARD_AT 3200u
+#define BOOT_MS 8000u
 
 /* The bidder pressed BID, or a lot opened: no more intro. */
 static void screen_skip_intro(void) { A.boot_done = true; }
@@ -153,7 +159,12 @@ static void boot_card(const struct scr_in *s, uint32_t t)
     clip(48, 0, 128, 64);
     if (w < 1024) rect_fill(edge, 1, 2, 18, true);   /* the wiping bar */
     if (t >= 350) {
-        if (s->owner) { l[0] = 0; s_cat(l, "Hi "); s_cat(l, s->owner); text(51, 23, l, 1, true); }
+        if (s->owner) {                 /* greets its owner, on its own screen only */
+            l[0] = 0;
+            if (slen(s->owner) <= 9) s_cat(l, "Hi ");
+            s_cat(l, s->owner);
+            text(51, 23, l, 1, true);
+        }
         else text(51, 23, s->name, 1, true);
     }
     if (t >= 550) {
@@ -166,9 +177,13 @@ static void boot_card(const struct scr_in *s, uint32_t t)
         if (n < slen(l)) l[n] = 0;
         text(51, 44, l, 1, true);
     }
+    if (t >= 950) {                     /* who hashes: the chip's engine, or software */
+        text(51, 54, s->keccak_hw ? "keccak hw" : "keccak sw", 1, true);
+        if (s->keccak_hw) tick_mark(109, 56, prog(t, 950, 350));
+    }
 }
 
-#define HANDOVER_MS 700u
+#define HANDOVER_MS 1200u      /* one card slides up and away, the next rises in */
 #define WELCOME_MS 3000u
 
 /* Just claimed (or released): the new owner's name drops in letter by
@@ -203,6 +218,27 @@ static void welcome_panel(const struct scr_in *s, uint32_t t, uint32_t now)
     sparkle(116, 36, now, 600);
 }
 
+/* The check code: the first and last four hex digits of the digest the
+ * chip is about to sign, the way wallets shorten an address. The website
+ * shows the same code (and the whole digest, ERC-8213) next to the request,
+ * so the holder can see that the TAG signs what the website asked for. */
+static void draw_check(int y, const uint8_t d[32])
+{
+    static const char hx[] = "0123456789abcdef";
+    char a[12] = "check ", b[5];
+    int k = slen(a);
+    for (int i = 0; i < 2; i++) { a[k++] = hx[d[i] >> 4]; a[k++] = hx[d[i] & 15]; }
+    a[k] = 0;
+    for (int i = 0; i < 2; i++) { b[2 * i] = hx[d[30 + i] >> 4]; b[2 * i + 1] = hx[d[30 + i] & 15]; }
+    b[4] = 0;
+    int w = text_w(a, 1) + 7 + text_w(b, 1) - 1;
+    int x = (128 - w) / 2;
+    text(x, y, a, 1, true);
+    x += text_w(a, 1);
+    for (int i = 0; i < 3; i++) px_on(x + i * 2, y + 6);       /* a small ellipsis */
+    text(x + 7, y, b, 1, true);
+}
+
 /* Someone asked to own (or free) this TAG: what they get, and the press. */
 static bool draw_claim(const struct scr_in *s, uint32_t now)
 {
@@ -211,14 +247,14 @@ static bool draw_claim(const struct scr_in *s, uint32_t now)
     rect_fill(0, 0, 128, 9, true);
     text(2, 1, s->name, 1, false);
     text_r(126, 1, release ? "RELEASE" : "CLAIM", 1, false);
-    text_c(12, release ? "Free this TAG?" : "Claim this TAG?", 1, true);
     const char *big = release ? s->name : s->claim_name;
-    if (slen(big) <= 10) text_c(22, big, 2, true);
-    else text_c(26, big, 1, true);
+    if (slen(big) <= 10) text_c(13, big, 2, true);
+    else text_c(17, big, 1, true);
     l[0] = 0;
     if (release) { s_cat(l, "owner "); s_cat(l, s->owner ? s->owner : "-"); }
     else { s_cat(l, "limit "); s_eth(l, s->claim_limit); s_cat(l, " ETH a bid"); }
-    text_c(39, l, 1, true);
+    text_c(30, l, 1, true);
+    if (s->claim_digest) draw_check(39, s->claim_digest);
     press_bar(51, "Press BID: sign", now);
     int w = (int)((uint64_t)s->claim_left_ms * 128u / 30000u);
     rect_fill(0, 63, w, 1, true);
@@ -271,7 +307,7 @@ static bool draw_boot(const struct scr_in *s, uint32_t now)
 {
     uint32_t t = now - A.boot_at;
     A.boot_yaw_end = intro_draw(t);
-    if (t >= 3200) { boot_card(s, t - 3200); unclip(); }   /* name card */
+    if (t >= CARD_AT) { boot_card(s, t - CARD_AT); unclip(); }   /* name card */
     return true;
 }
 
@@ -313,14 +349,26 @@ static void draw_price(const struct scr_in *s, uint32_t now, int y)
     unclip();
 }
 
+/* The header bar: the TAG's number on the left, the lot and its state on
+ * the right. Never the owner's name: bidding is anonymous, so a screen in
+ * the room shows only "TAG 1". When both sides do not fit, the lot becomes
+ * "#" and its last four digits. */
 static void draw_header(const struct scr_in *s, const char *right)
 {
-    char l[24] = "LOT ";
+    char r[32] = "LOT ";
+    s_uint(r, s->lot);
+    if (right && right[0]) { s_cat(r, " "); s_cat(r, right); }
+    if (text_w(s->name, 1) + text_w(r, 1) > 116) {
+        char d[12] = "";
+        s_uint(d, s->lot);
+        int n = slen(d);
+        r[0] = '#'; r[1] = 0;
+        s_cat(r, n > 4 ? d + n - 4 : d);
+        if (right && right[0]) { s_cat(r, " "); s_cat(r, right); }
+    }
     rect_fill(0, 0, 128, 9, true);
-    text(2, 1, s->owner ? s->owner : s->name, 1, false);
-    s_uint(l, s->lot);
-    if (right) { s_cat(l, " "); s_cat(l, right); }
-    text_r(126, 1, l, 1, false);
+    text(2, 1, s->name, 1, false);
+    text_r(126, 1, r, 1, false);
 }
 
 /* A title longer than a line scrolls past like a ticker. */
@@ -416,7 +464,8 @@ static bool draw_won(const struct scr_in *s, uint32_t now)
     clip(0, 0, reveal * 128 / 1024, 64);
     l[0] = 0; s_uint(l, s->price); s_cat(l, " = "); s_eth(l, s->price); s_cat(l, " ETH");
     text_c(29, l, 1, true);
-    draw_title(s->title, 38, now, A.mode_at);
+    if (s->pay == SCR_PAY_ASKED && s->pay_digest) draw_check(38, s->pay_digest);   /* what the press signs */
+    else draw_title(s->title, 38, now, A.mode_at);
     unclip();
 
     int y = 50;

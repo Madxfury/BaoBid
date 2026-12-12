@@ -6,7 +6,7 @@ export function TagPhoto({ label, className = "h-56", sizes = "180px" }: { label
     <div className={`relative aspect-[1086/1448] ${className}`}>
       <Image
         src="/images/tag-cutout.png"
-        alt={`${label}: a BaoBid paddle with its BID button, slide switch and status light`}
+        alt={`${label}: a BaoBid TAG with its BID button, slide switch and status light`}
         width={1086}
         height={1448}
         sizes={sizes}
