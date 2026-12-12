@@ -45,24 +45,20 @@ A claim made on `/tags/[n]` has to reach a TAG that only the auctioneer's laptop
 | --- | --- | --- |
 | `POST /api/tags/[n]/claim` | the claim form | `{ name, limit }` (limit in auction units) or `{ release: true }`; one request per TAG at a time |
 | `GET /api/tags/[n]` | the TAG page, every second while a request is open | the signed owner record and the open request |
-| `GET` / `POST /api/relay` | `tools/auctioneer.py --site <url>` on the laptop | requests to send to the TAGs, and what each TAG did; needs `Authorization: Bearer $RELAY_TOKEN` |
+| `GET` / `POST /api/relay` | `tools/auctioneer.py --site <url>` on the laptop | requests to send to the TAGs, and what each TAG did; the laptop signs in with the contract operator's key (`Authorization: BaoBid <time>.<signature>`), so the server keeps no secret |
 
 The laptop sends `CLAIM` through the gateway, the TAG asks for a BID press and signs an EIP-712 `Claim`, the laptop checks
 the signature and posts it back. The page shows an owner only when that signature recovers to the TAG's wallet from the
 contract's `TagRegistered` event, so neither the database nor the relay can invent one.
 
 Requests and owners are kept in a Redis database (Upstash, over its REST API). Without one, as with `npm run dev`, they
-live in the server's memory and the relay token is `dev`.
+live in the server's memory and the relay accepts `Bearer dev`.
 
 ## Deploying on Vercel
 
-Import the repository and set **Root Directory** to `web`. For tap-to-claim, also:
-
-1. In the project's **Storage** tab, add an Upstash Redis database and connect it to the project. That sets
-   `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
-2. Add an environment variable `RELAY_TOKEN` with a long random value, and put the same value in
-   `~/.baobid/relay_token` on the auctioneer's laptop.
-3. Redeploy.
+Import the repository and set **Root Directory** to `web`. For tap-to-claim, also add an Upstash Redis database in the
+project's **Storage** tab and connect it to the project (that sets `KV_REST_API_URL` and `KV_REST_API_TOKEN`), then
+redeploy.
 
 ## Credits
 

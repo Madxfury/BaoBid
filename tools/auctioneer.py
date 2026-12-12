@@ -11,8 +11,8 @@ before the auction and keep it running.
   python3 auctioneer.py claim --tag 1 --name Sanskar --limit 0.01   ask TAG 1 to be claimed
   python3 auctioneer.py claim --tag 1 --release                      ask TAG 1 to be freed
   python3 auctioneer.py --site https://baobid.vercel.app              console that also passes on
-                                         claims made on the website (tap-to-claim); the relay
-                                         token comes from $BAOBID_RELAY_TOKEN or ~/.baobid/relay_token
+                                         claims made on the website (tap-to-claim); it signs in
+                                         to the site with the operator key in ~/.baobid/deployer.json
 
 demo also settles a SOLD lot on Sepolia (add --no-pay to skip): the winning
 signed bid is posted to BaoBidAuction, the winner's TAG asks for a BID press
@@ -221,18 +221,27 @@ class Relay:
 
     def __init__(self, site):
         self.site = site.rstrip("/")
-        token = os.environ.get("BAOBID_RELAY_TOKEN")
-        path = os.path.expanduser("~/.baobid/relay_token")
-        if not token and os.path.exists(path):
-            token = open(path).read().strip()
-        self.token = token or "dev"
+        self.acct = None
+        keyfile = os.path.expanduser("~/.baobid/deployer.json")
+        if os.path.exists(keyfile) and not re.match(r"https?://(localhost|127\.0\.0\.1)", self.site):
+            from eth_account import Account
+            self.acct = Account.from_key(json.load(open(keyfile))["key"])
         self.next_poll = 0
         self.warned = False
+
+    def auth(self):
+        """The operator's signature over "BaoBid relay <now>" (just "Bearer dev" for a local site)."""
+        if not self.acct:
+            return "Bearer dev"
+        from eth_account.messages import encode_defunct
+        ts = int(time.time())
+        sig = self.acct.sign_message(encode_defunct(text=f"BaoBid relay {ts}")).signature.hex()
+        return f"BaoBid {ts}.0x{sig.removeprefix('0x')}"
 
     def call(self, method, body=None):
         req = urllib.request.Request(self.site + "/api/relay", method=method,
                                      data=json.dumps(body).encode() if body is not None else None,
-                                     headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json",
+                                     headers={"Authorization": self.auth(), "Content-Type": "application/json",
                                               "User-Agent": "baobid-auctioneer"})
         with urllib.request.urlopen(req, timeout=8) as res:
             return json.loads(res.read())
