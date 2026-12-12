@@ -12,7 +12,9 @@ before the auction and keep it running.
 demo also settles a SOLD lot on Sepolia (add --no-pay to skip): the winning
 signed bid is posted to BaoBidAuction, the winner's TAG asks for a BID press
 and pays from its own wallet; if it does not pay in time, the runner-up is
-offered the lot at its own last bid. Run it with tools/.venv/bin/python.
+offered the lot at its own last bid. Add --walk-away to rehearse that: the
+winner is never asked to pay, so the lot always goes to the runner-up.
+Run it with tools/.venv/bin/python.
 
 Console commands (sent to the gateway as typed):
   open <price> <step> <seconds> <title>   open the next lot, e.g. open 1000 100 60 Vintage camera
@@ -280,7 +282,7 @@ def selftest(gw):
 
 # ---------------------------------------------------------------- demo
 
-def settle(gw, lot, start, title):
+def settle(gw, lot, start, title, walk_away=False):
     """Hammer on chain and payment from the winning TAG, through the gateway."""
     from settle import Settler, UNIT_WEI
     lot = int(lot)
@@ -356,9 +358,13 @@ def settle(gw, lot, start, title):
                     last_resend = time.time()
         return False
 
-    if attempt(winner, price, window - 10):
+    if walk_away:
+        gw.send(f"paynote TAG {winner} walked away", show=False)
+        say(f"TAG {winner} walks away (--walk-away): it is not asked to pay; waiting out the {window} s pay window")
+    elif attempt(winner, price, window - 10):
         return 0
-    say(f"TAG {winner} did not pay in time.")
+    else:
+        say(f"TAG {winner} did not pay in time.")
     if not runner or runner[0] not in wallets or not bid_sig(*runner):
         gw.send("paynote not paid", show=False)
         say("No runner-up bid to offer the lot to.")
@@ -375,7 +381,7 @@ def settle(gw, lot, start, title):
     return 1
 
 
-def demo(gw, seconds, price, step, title, pay=True):
+def demo(gw, seconds, price, step, title, pay=True, walk_away=False):
     gw.wait_for(r"^GW READY baobid-gateway", 8)
     ready = gw.wait_ready(30)
     if len(ready) < 2:
@@ -413,7 +419,7 @@ def demo(gw, seconds, price, step, title, pay=True):
         print(describe(m.group(0)))
     if pay and m and " SOLD " in m.group(0):
         print()
-        return settle(gw, lot, start, title)
+        return settle(gw, lot, start, title, walk_away)
     return 0
 
 
@@ -426,13 +432,14 @@ def main():
     ap.add_argument("--step", type=int, default=100)
     ap.add_argument("--title", default="Vintage film camera")
     ap.add_argument("--no-pay", action="store_true", help="demo: skip the Sepolia payment")
+    ap.add_argument("--walk-away", action="store_true", help="demo: the winner is not asked to pay, so the runner-up gets the lot")
     ap.add_argument("-v", "--verbose", action="count", default=0)
     args = ap.parse_args()
     gw = Gateway(args.port, args.verbose)
     if args.mode == "selftest":
         sys.exit(selftest(gw))
     if args.mode == "demo":
-        sys.exit(demo(gw, args.seconds, args.price, args.step, args.title, not args.no_pay))
+        sys.exit(demo(gw, args.seconds, args.price, args.step, args.title, not args.no_pay, args.walk_away))
     sys.exit(console(gw))
 
 
