@@ -13,6 +13,10 @@ export const metadata: Metadata = {
   },
   description:
     "Bid without giving your name. Each BaoBid TAG signs its bids with a key its Dabao chip made itself, and pays for the lot it won on Ethereum Sepolia with one press.",
+  applicationName: "BaoBid",
+  authors: [{ name: "Sanskar Parab", url: "https://www.sanskarparab.me/" }],
+  openGraph: { type: "website", siteName: "BaoBid" },
+  twitter: { card: "summary_large_image" },
 };
 
 export const viewport: Viewport = {
@@ -34,7 +38,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         </a>
         <Providers>
           <SiteHeader />
-          <main id="main" className="flex-1">
+          <main id="main" className="relative isolate flex-1 pb-24">
             {children}
           </main>
           <SiteFooter />

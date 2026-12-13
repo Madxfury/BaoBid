@@ -33,7 +33,7 @@ export function TagsView() {
           return (
             <Panel key={tag} className="flex flex-col gap-6 p-6 sm:flex-row">
               <div className="flex shrink-0 justify-center">
-                <TagPhoto label={`TAG ${tag}`} className="h-64" sizes="200px" />
+                <TagPhoto n={tag} screen={`tag${tag}-bid`} className="h-80" sizes="160px" />
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">

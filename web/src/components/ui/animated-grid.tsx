@@ -22,7 +22,7 @@ export interface AnimatedGridProps extends React.HTMLAttributes<HTMLDivElement> 
  *
  * Depth comes from two grids (a fine base + a 4× major grid whose lines pick up
  * the accent) plus a slow, drifting radial accent glow. Everything is drawn with
- * gradients and two `background-position` / `transform` keyframes — no canvas,
+ * gradients and `transform` keyframes only (moved on the GPU, never repainted) — no canvas,
  * no WebGL and no JS animation loop. The
  * layer fills its positioned parent and is `aria-hidden` (decorative). A scoped
  * `@media (prefers-reduced-motion: reduce)` rule stops all motion. Density,
@@ -53,7 +53,7 @@ export function AnimatedGrid({
   background-size: ${size}px ${size}px;
   opacity: ${opacity * 0.6};
   animation: ${cls}-drift 26s linear infinite;
-  will-change: background-position;
+  will-change: transform;
 }
 .${cls}::after {
   background-image:
@@ -62,7 +62,7 @@ export function AnimatedGrid({
   background-size: ${major}px ${major}px;
   opacity: ${opacity * 0.5};
   animation: ${cls}-drift 26s linear infinite;
-  will-change: background-position;
+  will-change: transform;
 }
 .${cls} > .${cls}-glow {
   position: absolute; inset: 0;
@@ -71,8 +71,8 @@ export function AnimatedGrid({
   will-change: transform, opacity;
 }
 @keyframes ${cls}-drift {
-  from { background-position: 0 0, 0 0; }
-  to   { background-position: ${major}px ${major}px, ${major}px ${major}px; }
+  from { transform: translate3d(0, 0, 0); }
+  to   { transform: translate3d(${major}px, ${major}px, 0); }
 }
 @keyframes ${cls}-pulse {
   0%, 100% { transform: scale(1); opacity: 0.7; }

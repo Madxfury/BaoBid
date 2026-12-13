@@ -40,7 +40,7 @@ export function ContractView() {
         }
       />
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
         <Panel className="p-6">
           <p className="text-xs font-medium text-ink-3">Address on Sepolia (chain {config.chainId})</p>
           <a className="tabular mt-1 block break-all text-lg font-bold text-cobalt hover:underline" href={addressUrl(config.contract)} target="_blank" rel="noreferrer">
@@ -48,7 +48,7 @@ export function ContractView() {
           </a>
           <ul className="mt-5 flex flex-col gap-2.5 text-ink-2">
             <li className="flex items-start gap-2">
-              <CheckMark ok />
+              <CheckMark ok className="mt-1" />
               <span>
                 Source verified on{" "}
                 <a className="font-semibold text-cobalt hover:underline" href={config.sourcify} target="_blank" rel="noreferrer">
@@ -58,7 +58,7 @@ export function ContractView() {
               </span>
             </li>
             <li className="flex items-start gap-2">
-              <CheckMark ok />
+              <CheckMark ok className="mt-1" />
               <span>
                 Solidity 0.8.28, optimizer 200 runs, EVM cancun.{" "}
                 <a className="font-semibold text-cobalt hover:underline" href={`${config.repo}/blob/main/contracts/BaoBidAuction.sol`} target="_blank" rel="noreferrer">
@@ -67,7 +67,7 @@ export function ContractView() {
               </span>
             </li>
             <li className="flex items-start gap-2">
-              <CheckMark ok />
+              <CheckMark ok className="mt-1" />
               <span>
                 Deployed in{" "}
                 <a className="font-semibold text-cobalt hover:underline" href={txUrl(config.deployTx)} target="_blank" rel="noreferrer">
@@ -140,7 +140,7 @@ export function ContractView() {
         </div>
       </Panel>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+      <div className="mt-6 grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2">
         <Panel className="p-6">
           <h2 className="text-xl font-bold">What a TAG signs</h2>
           <p className="mt-2 text-ink-2">
