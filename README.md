@@ -1,6 +1,9 @@
 <div align="center">
-
-<h1><img src="web/public/images/logo.png" alt="BaoBid logo" height="56" align="center">&nbsp;BaoBid</h1>
+  <h1 align="center">
+    <img src="web/public/images/logo.png" alt="BaoBid logo" height="64" valign="middle">
+    BaoBid
+  </h1>
+</div>
 
 **An anonymous live auction: every bidder holds a hardware wallet in their hand, and nobody sees their name.**
 
