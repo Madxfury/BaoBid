@@ -228,9 +228,11 @@ Pin-to-pin wiring for both, wire by wire: [baobid.vercel.app/docs](https://baobi
 
 Designed and built by **Sanskar Parab**: hardware, firmware, contract and website.
 
-[![LinkedIn](https://img.shields.io/badge/LinkedIn-sanskarparab-0A66C2?logo=linkedin&logoColor=white)](https://www.linkedin.com/in/sanskarparab/)
-[![GitHub](https://img.shields.io/badge/GitHub-Madxfury-181717?logo=github)](https://github.com/Madxfury)
-[![Portfolio](https://img.shields.io/badge/Portfolio-sanskarparab.me-F5C542)](https://www.sanskarparab.me/)
+<p align="center">
+  <a href="https://www.linkedin.com/in/sanskarparab/"><img src="https://img.shields.io/badge/LinkedIn-sanskarparab-0A66C2?logo=linkedin&logoColor=white" alt="LinkedIn"></a>
+  <a href="https://github.com/Madxfury"><img src="https://img.shields.io/badge/GitHub-Madxfury-181717?logo=github" alt="GitHub"></a>
+  <a href="https://www.sanskarparab.me/"><img src="https://img.shields.io/badge/Portfolio-sanskarparab.me-F5C542" alt="Portfolio"></a>
+</p>
 
 ## License
 
