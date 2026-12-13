@@ -1,0 +1,1 @@
+BaoBid: three hardware-wallet TAGs showing a live bid, a win and a payment on their screens. Press to bid. Press to pay. Settled on-chain.

@@ -1,74 +1,34 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useRef, useState } from "react";
-import { Framebuffer, lot11Replay } from "@/lib/oled";
+import { useRef, useState } from "react";
+import { useOledReplay } from "@/components/oled-replay";
 
-/** The gateway, with its OLED replaying lot 11 using the firmware's own screen layouts. */
+/*
+ * The gateway, its OLED replaying a lot from switch-on to paid: lot 13 on
+ * Sepolia, won and paid by TAG 1 at 1500. The frames are the gateway
+ * firmware's own drawing code (gateway/baobid_gateway/gw_screen.h), rendered
+ * by gateway/preview/preview.c ("replay" scene).
+ *
+ * The firmware draws its screens 3 rows higher (GW_LIFT), because the real
+ * gateway's case window is centred on row 29, not 32. This photo shows the
+ * whole panel, so the frames are moved back down here to sit in the middle,
+ * with no empty band along the bottom.
+ */
+const CENTRE_ROWS = 2;
+
 export function GatewayPhoto() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const paused = useRef(false);
   const [playing, setPlaying] = useState(true);
-
-  useEffect(() => {
-    const screen = canvas.current!;
-    const context = screen.getContext("2d", { alpha: false });
-    if (!context) return;
-    const frames = lot11Replay();
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const pixels = context.createImageData(128, 64);
-    let index = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-
-    function paint(i: number) {
-      const f = new Framebuffer();
-      frames[i].draw(f);
-      for (let y = 0; y < 64; y++)
-        for (let x = 0; x < 128; x++) {
-          const on = f.fb[y >> 3][x] & (1 << (y & 7));
-          const p = (y * 128 + x) * 4;
-          pixels.data[p] = on ? 0 : 3;
-          pixels.data[p + 1] = on ? 201 : 7;
-          pixels.data[p + 2] = on ? 255 : 11;
-          pixels.data[p + 3] = 255;
-        }
-      context!.putImageData(pixels, 0, 0);
-      screen.style.opacity = "1";
-    }
-
-    function step() {
-      paint(index);
-      if (paused.current || reduced.matches || document.hidden) return;
-      timer = setTimeout(() => {
-        index = (index + 1) % frames.length;
-        step();
-      }, frames[index].ms);
-    }
-
-    function restart() {
-      clearTimeout(timer);
-      if (reduced.matches) index = frames.length - 1; // a representative still: the payment
-      step();
-    }
-
-    restart();
-    document.addEventListener("visibilitychange", restart);
-    reduced.addEventListener("change", restart);
-    screen.addEventListener("playbackchange", restart);
-    return () => {
-      clearTimeout(timer);
-      document.removeEventListener("visibilitychange", restart);
-      reduced.removeEventListener("change", restart);
-      screen.removeEventListener("playbackchange", restart);
-    };
-  }, []);
+  useOledReplay(canvas, "/screens/gateway-lot13.bin", { shiftRows: CENTRE_ROWS, paused });
 
   return (
     <figure className="min-w-0">
       <div className="relative">
         <Image
-          src="/images/gateway-cutout.png"
-          alt="The BaoBid gateway, its screen replaying lot 11: six bids, sold to TAG 2, then paid by the runner-up TAG 1"
+          src="/images/gateway-photo.webp"
+          alt="The BaoBid gateway, its screen replaying lot 13: the bids, sold to TAG 1, then paid from TAG 1"
           width={1446}
           height={1088}
           sizes="(min-width: 1280px) 540px, (min-width: 1024px) 45vw, (min-width: 640px) 90vw, 100vw"
@@ -85,7 +45,7 @@ export function GatewayPhoto() {
         />
       </div>
       <figcaption className="mt-3 flex items-center justify-center gap-3 text-xs text-ink-3">
-        <span>Gateway screen: lot 11 from Sepolia, replayed with the firmware&apos;s own layouts</span>
+        <span>Gateway screen: lot 13, drawn by the gateway firmware&apos;s own code</span>
         <button
           type="button"
           className="min-h-9 rounded-md px-2 text-ink-2 hover:bg-surface-2"

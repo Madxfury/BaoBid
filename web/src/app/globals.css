@@ -197,6 +197,246 @@
   }
 }
 
+/* the live screen: no fade, so a frozen frame (a background tab) still shows the number */
+@keyframes bid-pop {
+  0% {
+    transform: translateY(0.12em) scale(1.06);
+  }
+  100% {
+    transform: none;
+  }
+}
+.animate-bid-pop {
+  animation: bid-pop 420ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+/* the sold moment on the live screen */
+@keyframes sold-veil {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes sold-word {
+  0% {
+    opacity: 0;
+    transform: scale(1.08);
+    letter-spacing: 0.25em;
+    filter: blur(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+    letter-spacing: -0.02em;
+    filter: none;
+  }
+}
+@keyframes sold-rule {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+@keyframes rise {
+  0% {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-sold-veil {
+  animation: sold-veil 500ms ease-out both;
+}
+.animate-sold-word {
+  animation: sold-word 1100ms cubic-bezier(0.16, 1, 0.3, 1) 150ms both;
+}
+.animate-sold-rule {
+  animation: sold-rule 900ms cubic-bezier(0.16, 1, 0.3, 1) 350ms both;
+}
+.animate-rise {
+  animation: rise 700ms cubic-bezier(0.16, 1, 0.3, 1) 700ms both;
+}
+.animate-rise-late {
+  animation: rise 700ms cubic-bezier(0.16, 1, 0.3, 1) 950ms both;
+}
+/* the hammer, loud version: the word slams down, the room shakes, gold light bursts */
+@keyframes slam {
+  0% {
+    opacity: 0;
+    transform: scale(3.2) rotate(-8deg);
+    filter: blur(8px);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(0.9) rotate(-3deg);
+    filter: none;
+  }
+  72% {
+    transform: scale(1.06) rotate(-4deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-4deg);
+  }
+}
+@keyframes shake {
+  0%,
+  100% {
+    transform: none;
+  }
+  15% {
+    transform: translate(-14px, 9px);
+  }
+  30% {
+    transform: translate(12px, -8px);
+  }
+  45% {
+    transform: translate(-9px, -5px);
+  }
+  60% {
+    transform: translate(7px, 6px);
+  }
+  75% {
+    transform: translate(-4px, 3px);
+  }
+  90% {
+    transform: translate(2px, -2px);
+  }
+}
+@keyframes flash {
+  0% {
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes shockwave {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.2);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(4);
+  }
+}
+@keyframes rays {
+  0% {
+    opacity: 0;
+    transform: rotate(0deg) scale(0.6);
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: rotate(70deg) scale(1.15);
+  }
+}
+@keyframes pop-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.3) translateY(30px);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.15) translateY(-4px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes sold-out {
+  0%,
+  82% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+/* the sold screen leaving: the words drift up and soften away, then the room lights come back */
+@keyframes sold-leave {
+  0% {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-28px) scale(0.96);
+    filter: blur(8px);
+  }
+}
+@keyframes veil-out {
+  0% {
+    opacity: 1;
+    backdrop-filter: blur(4px);
+  }
+  100% {
+    opacity: 0;
+    backdrop-filter: blur(0);
+  }
+}
+.animate-sold-leave {
+  animation: sold-leave 650ms cubic-bezier(0.55, 0, 0.75, 0.2) 2750ms both;
+}
+.animate-veil-life {
+  animation:
+    sold-veil 450ms ease-out both,
+    veil-out 700ms cubic-bezier(0.4, 0, 0.2, 1) 2900ms forwards;
+}
+.animate-slam {
+  animation: slam 520ms cubic-bezier(0.3, 1.4, 0.5, 1) both;
+}
+.animate-shake {
+  animation: shake 420ms ease-out 290ms both;
+}
+.animate-flash {
+  animation: flash 700ms ease-out 260ms both;
+}
+.animate-shockwave {
+  animation: shockwave 900ms cubic-bezier(0.1, 0.8, 0.3, 1) 280ms both;
+}
+.animate-shockwave-late {
+  animation: shockwave 1100ms cubic-bezier(0.1, 0.8, 0.3, 1) 430ms both;
+}
+.animate-rays {
+  animation: rays 3600ms linear both;
+}
+.animate-pop-in {
+  animation: pop-in 520ms cubic-bezier(0.3, 1.5, 0.5, 1) 620ms both;
+}
+.animate-pop-in-late {
+  animation: pop-in 520ms cubic-bezier(0.3, 1.5, 0.5, 1) 860ms both;
+}
+.animate-sold-out {
+  animation: sold-out 3600ms linear both;
+}
+@keyframes live-ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+.animate-live-ping {
+  animation: live-ping 1.6s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
 .animate-bid-land {
   animation: bid-land 360ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
@@ -207,38 +447,126 @@
   animation: pulse-dot 1.6s ease-in-out infinite;
 }
 
-.hero-headline {
-  position: relative;
-}
-
-.hero-headline-spotlight {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  user-select: none;
-  opacity: 0;
-  -webkit-mask-image: radial-gradient(circle 110px at var(--spot-x, -200px) var(--spot-y, -200px), #000 15%, transparent 100%);
-  mask-image: radial-gradient(circle 110px at var(--spot-x, -200px) var(--spot-y, -200px), #000 15%, transparent 100%);
-  transition: opacity 300ms ease;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .hero-headline[data-hovered="true"] .hero-headline-spotlight {
-    opacity: 1;
-  }
-}
-
-@media (forced-colors: active) {
-  .hero-headline-spotlight { display: none; }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .animate-bid-land,
+  .animate-bid-pop,
+  .animate-sold-veil,
+  .animate-sold-word,
+  .animate-slam,
+  .animate-sold-leave,
+  .animate-veil-life,
+  .animate-shake,
+  .animate-flash,
+  .animate-shockwave,
+  .animate-shockwave-late,
+  .animate-rays,
+  .animate-pop-in,
+  .animate-pop-in-late,
+  .animate-sold-rule,
+  .animate-rise,
+  .animate-rise-late,
+  .animate-live-ping,
   .animate-row-in,
   .animate-pulse-dot {
     animation: none;
   }
   * {
     transition-duration: 0ms !important;
+  }
+}
+
+/* the header capsule: drops in once on load; the phone menu opens under it */
+@keyframes header-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes sheet-item {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.animate-header-drop {
+  animation: header-drop 600ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.animate-sheet-in {
+  animation: sheet-in 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.animate-sheet-item {
+  animation: sheet-item 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-header-drop,
+  .animate-sheet-in,
+  .animate-sheet-item {
+    animation: none;
+  }
+}
+
+/* the home page: the gold line shimmers */
+@keyframes shine {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+.animate-shine {
+  animation: shine 6s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-shine {
+    animation: none;
+  }
+}
+
+/* the Dabao diagram: idle wires tick along, like a line waiting for data */
+@keyframes wire {
+  to {
+    stroke-dashoffset: -16;
+  }
+}
+.animate-wire {
+  animation: wire 1.2s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-wire {
+    animation: none;
+  }
+}
+
+/* the wiring diagram: data running along a wire */
+@keyframes flow {
+  to {
+    stroke-dashoffset: -32;
+  }
+}
+.animate-flow {
+  animation: flow 0.45s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-flow {
+    animation: none;
   }
 }

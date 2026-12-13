@@ -131,13 +131,13 @@ export function Skeleton({ className = "" }: { className?: string }) {
   return <div className={`animate-pulse rounded-md bg-surface-2 ${className}`} aria-hidden />;
 }
 
-export function CheckMark({ ok }: { ok: boolean }) {
+export function CheckMark({ ok, className = "" }: { ok: boolean; className?: string }) {
   return ok ? (
-    <svg viewBox="0 0 16 16" className="size-4 text-live" aria-hidden fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+    <svg viewBox="0 0 16 16" className={`size-4 shrink-0 text-live ${className}`} aria-hidden fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
     </svg>
   ) : (
-    <svg viewBox="0 0 16 16" className="size-4 text-halt" aria-hidden fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+    <svg viewBox="0 0 16 16" className={`size-4 shrink-0 text-halt ${className}`} aria-hidden fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
       <path d="M4 4l8 8M12 4l-8 8" />
     </svg>
   );
