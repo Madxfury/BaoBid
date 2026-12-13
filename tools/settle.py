@@ -29,6 +29,8 @@ from chain import CHAIN_ID, ETHERSCAN, KEYFILE, PINNED, RPC
 from contract_build import build
 
 UNIT_WEI = 10**12
+PAY_GAS = 90000                   # payForLot uses about 57,300 gas; the TAG accepts up to 400,000
+PAY_MAX_GAS_COST = 4 * 10**15     # the TAG refuses gas x fee above 0.004 ETH
 
 
 def bid_message(lot, amount):
@@ -132,7 +134,7 @@ class Settler:
                 self.log(f"{what}: RPC node not caught up yet ({e.__class__.__name__}), retrying")
                 time.sleep(3)
 
-    def _send_op(self, fn, what):
+    def _send_op(self, fn, what, wait=True):
         w3 = self.w3
         base = w3.eth.get_block("latest")["baseFeePerGas"]
         tx = self._fresh(lambda: fn.build_transaction({
@@ -141,6 +143,8 @@ class Settler:
             "chainId": CHAIN_ID}), what)
         h = w3.eth.send_raw_transaction(Account.sign_transaction(tx, self.op.key).raw_transaction)
         self.log(f"{what}: {ETHERSCAN}/tx/0x{h.hex().removeprefix('0x')}")
+        if not wait:
+            return h
         rc = w3.eth.wait_for_transaction_receipt(h, timeout=300)
         if rc["status"] != 1:
             raise RuntimeError(f"{what} reverted")
@@ -153,6 +157,40 @@ class Settler:
         if self.c.functions.lots(lot).call()[1] != 0:
             raise RuntimeError(f"lot {lot} is already closed on chain")
         self._send_op(self.c.functions.closeLot(lot, amount * UNIT_WEI, sig, title[:64]), f"hammer: lot {lot} closed on chain")
+
+    def hammer_send(self, lot, amount, sig_hex, wallet, title):
+        """closeLot sent, not waited for: the TAG can be asked to pay while it is mined."""
+        sig = bid_sig65(lot, amount, sig_hex, wallet)
+        if sig is None:
+            raise RuntimeError("the winning bid's signature is not from the winner's wallet")
+        if self.c.functions.lots(lot).call()[1] != 0:
+            raise RuntimeError(f"lot {lot} is already closed on chain")
+        return self._send_op(self.c.functions.closeLot(lot, amount * UNIT_WEI, sig, title[:64]),
+                             f"hammer: lot {lot} sent to Sepolia", wait=False)
+
+    def mined(self, h):
+        """None while the transaction is pending, else True (it went through) or False (reverted)."""
+        try:
+            rc = self.w3.eth.get_transaction_receipt(h)
+        except Exception:
+            return None
+        return rc["status"] == 1
+
+    def wait_mined(self, h, timeout=180):
+        return self.w3.eth.wait_for_transaction_receipt(h, timeout=timeout)["status"] == 1
+
+    def pay_quote(self, wallet, amount):
+        """Nonce, gas and fees for the TAG's payment, worked out without a gas estimate
+        (which only works once the hammer is mined), and the wallet's balance."""
+        w3 = self.w3
+        nonce = w3.eth.get_transaction_count(wallet, "pending")
+        tip = w3.to_wei(1.5, "gwei")
+        fee = min(2 * w3.eth.get_block("latest")["baseFeePerGas"] + tip, PAY_MAX_GAS_COST // PAY_GAS)
+        tip = min(tip, fee)
+        return nonce, PAY_GAS, fee, tip, w3.eth.get_balance(wallet)
+
+    def balance(self, wallet):
+        return self.w3.eth.get_balance(wallet)
 
     def offer_runner_up(self, lot, amount, sig_hex, wallet):
         sig = bid_sig65(lot, amount, sig_hex, wallet)

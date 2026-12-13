@@ -59,7 +59,7 @@ export function TagView({ n }: { n: number }) {
       <div className="grid gap-6 lg:grid-cols-[1fr_1.1fr]">
         <Panel className="flex flex-col gap-6 p-6 sm:flex-row">
           <div className="flex shrink-0 justify-center">
-            <TagPhoto label={`TAG ${n}`} className="h-64" sizes="200px" />
+            <TagPhoto n={n} screen={`tag${n}-bid`} className="h-80" sizes="160px" />
           </div>
           <div className="min-w-0 flex-1">
             <p className="text-xs font-medium text-ink-3">Owner</p>

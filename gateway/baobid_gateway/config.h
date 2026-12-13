@@ -2,7 +2,7 @@
 #pragma once
 #include <Arduino.h>
 
-#define GATEWAY_VERSION "6"
+#define GATEWAY_VERSION "8"
 
 namespace cfg {
 

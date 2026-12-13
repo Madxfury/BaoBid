@@ -66,7 +66,7 @@ static struct {
 /* The visible window's middle is row 29, not 32: the TAGs' intro and the
  * lobby's mark are drawn this much higher on the gateway. */
 #define GW_LIFT 3
-#define GW_BOOT_MS 4400u
+#define GW_BOOT_MS 8000u     /* the name card stays up 4.8 s, as long as on the TAGs */
 #define GW_HANDOVER_MS 700u
 
 /* The OLED (and the slide switch) just came on: play the intro again. */

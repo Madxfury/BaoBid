@@ -8,12 +8,15 @@ relay (below).
 
 | Page | What it shows |
 | --- | --- |
-| `/` | How a lot works, what the chain enforces, the latest hammers, and the gateway's screen replaying lot 11 with the firmware's own layouts and font |
+| `/` | How a lot works with the TAG and gateway screens replayed from their firmware (frames in `public/screens/`), one bid followed live through the Dabao, what the chain enforces, and the latest hammers |
 | `/lots` | Every `LotClosed` event, with its status: paid, waiting, offered to the runner-up, or not paid |
 | `/lots/[id]` | One lot's timeline: hammer, runner-up offer and payment, each linked to its transaction |
 | `/tags` | TAG 1 and TAG 2: the wallet each Dabao made for itself, its balance and what it paid |
 | `/tags/[n]` | The page a TAG's NFC sticker opens: whether it is claimed (checked against the chip's signature) and its limit, never a name; wallet, balance, history, and the form to claim or release it |
 | `/contract` | Address, verification, live settings, functions and the EIP-712 type a TAG signs |
+| `/live` | The room's big screen: the open lot, countdown and bids as the gateway reports them (`/api/live`), then the hammer and payment on Sepolia |
+| `/docs` | Pin-to-pin wiring of the TAG and the gateway |
+| `/admin` | The auctioneer's dashboard, behind `ADMIN_PASSWORD`: items with photos, start a lot on the gateway, auction history |
 
 ## Run it
 
@@ -65,8 +68,9 @@ relay accepts `Bearer dev`.
 
 ## Deploying on Vercel
 
-Import the repository and set **Root Directory** to `web`. For tap-to-claim, also create a Neon database (free plan) in
-the project's **Storage** tab and connect it to the project, which sets `DATABASE_URL`, then redeploy.
+Import the repository and set **Root Directory** to `web`. For tap-to-claim, the live screen and the dashboard, also
+create a Neon database (free plan) in the project's **Storage** tab and connect it to the project, which sets
+`DATABASE_URL`. Set `ADMIN_PASSWORD` for `/admin` (without it the dashboard stays shut), then redeploy.
 
 ## Credits
 
