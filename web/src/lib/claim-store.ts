@@ -1,52 +1,13 @@
 import { claimSignedBy, type ClaimRequest, type Owner, type SignedClaim } from "./claims";
 import { tagWallet } from "./chain";
-import { neon } from "@neondatabase/serverless";
+import { get, set } from "./kv";
+
+export { storeKind } from "./kv";
 
 /*
- * Where claims wait and where signed ones are kept: BaoBid's own Postgres
- * database on Neon (added from the Vercel project's Storage tab, which sets
- * DATABASE_URL), reached over Neon's HTTP driver. One small key-value
- * table. Without DATABASE_URL, as in local development, a map in this
- * server's memory stands in.
+ * Where claims wait and where signed ones are kept, in the shared
+ * key-value store (see kv.ts).
  */
-
-const url = process.env.DATABASE_URL;
-const sql = url ? neon(url) : null;
-
-const memory = (globalThis as unknown as { __baobidClaims?: Map<string, { v: string; until: number }> }).__baobidClaims ??
-  new Map<string, { v: string; until: number }>();
-(globalThis as unknown as { __baobidClaims?: Map<string, { v: string; until: number }> }).__baobidClaims = memory;
-
-export const storeKind = sql ? "postgres" : "memory";
-
-let ready: Promise<unknown> | null = null;
-function table() {
-  ready ??= sql!`CREATE TABLE IF NOT EXISTS baobid_kv (k text PRIMARY KEY, v text NOT NULL, until bigint NOT NULL DEFAULT 0)`;
-  return ready;
-}
-
-async function get<T>(key: string): Promise<T | null> {
-  let raw: string | null = null;
-  if (sql) {
-    await table();
-    const rows = (await sql`SELECT v FROM baobid_kv WHERE k = ${key} AND (until = 0 OR until > ${Date.now()})`) as { v: string }[];
-    raw = rows[0]?.v ?? null;
-  } else {
-    const e = memory.get(key);
-    raw = e && (e.until === 0 || e.until > Date.now()) ? e.v : null;
-  }
-  return raw ? (JSON.parse(raw) as T) : null;
-}
-
-async function set(key: string, value: unknown, ttlMs = 0): Promise<void> {
-  const v = JSON.stringify(value);
-  const until = ttlMs ? Date.now() + ttlMs : 0;
-  if (sql) {
-    await table();
-    await sql`INSERT INTO baobid_kv (k, v, until) VALUES (${key}, ${v}, ${until})
-              ON CONFLICT (k) DO UPDATE SET v = EXCLUDED.v, until = EXCLUDED.until`;
-  } else memory.set(key, { v, until });
-}
 
 const TAGS = [1, 2];
 

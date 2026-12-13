@@ -1,37 +1,26 @@
-import { recoverMessageAddress, type Hex } from "viem";
 import { allRequests, getRequest, isTag, setOwner, setRequest, storeKind } from "@/lib/claim-store";
 import { tagWallet } from "@/lib/chain";
 import { claimSignedBy, REQUEST_TTL_MS, type RequestStatus } from "@/lib/claims";
-import { config } from "@/lib/config";
+import { getOpenRequest } from "@/lib/item-store";
+import { OPEN_TTL_MS } from "@/lib/items";
+import { isOperator } from "@/lib/operator-auth";
 
 /*
- * The auctioneer's laptop (tools/auctioneer.py bridge) polls here for
- * claims to send to the TAGs and reports back what each TAG did. It signs
- * in with the contract operator's key, the one it already uses on Sepolia:
- * "Authorization: BaoBid <unix seconds>.<signature>" over the message
- * "BaoBid relay <unix seconds>", accepted for two minutes. So no secret has
- * to be stored on this server. `next dev` also accepts "Bearer dev".
+ * The auctioneer's laptop (tools/auctioneer.py with --site) polls here for
+ * claims to send to the TAGs and lots to open on the gateway, and reports
+ * back what happened. It signs in as the contract's operator (operator-auth.ts).
  */
 
-async function allowed(req: Request): Promise<boolean> {
-  const auth = req.headers.get("authorization") ?? "";
-  if (process.env.NODE_ENV === "development" && auth === "Bearer dev") return true;
-  const m = /^BaoBid (\d{9,11})\.(0x[0-9a-fA-F]{130})$/.exec(auth);
-  if (!m || Math.abs(Date.now() / 1000 - Number(m[1])) > 120) return false;
-  try {
-    const who = await recoverMessageAddress({ message: `BaoBid relay ${m[1]}`, signature: m[2] as Hex });
-    return who.toLowerCase() === config.operator.toLowerCase();
-  } catch {
-    return false;
-  }
-}
+const allowed = isOperator;
 
-/** Requests the laptop should send now. */
+/** Requests the laptop should send now: claims for the TAGs, and a lot to open (from the dashboard). */
 export async function GET(req: Request) {
   if (!(await allowed(req))) return Response.json({ error: "unauthorized" }, { status: 401 });
   const now = Date.now();
   const pending = (await allRequests()).filter((r) => r.status === "waiting" && now - r.createdMs < REQUEST_TTL_MS);
-  return Response.json({ store: storeKind, pending }, { headers: { "Cache-Control": "no-store" } });
+  const o = await getOpenRequest();
+  const open = o && o.status === "waiting" && now - o.createdMs < OPEN_TTL_MS ? o : null;
+  return Response.json({ store: storeKind, pending, open }, { headers: { "Cache-Control": "no-store" } });
 }
 
 const STATUSES: RequestStatus[] = ["sent", "signed", "declined", "busy", "failed"];
