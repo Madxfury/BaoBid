@@ -11,14 +11,26 @@ Each bidder holds a **TAG**, built around a [Dabao](https://www.baochip.com/) bo
 The chip shows the price on its own screen, signs every bid with a key that never leaves it,
 and at the hammer pays for the lot from its own wallet on Ethereum Sepolia.
 
-[![Website](https://img.shields.io/badge/website-baobid.vercel.app-F5C542?logo=vercel&logoColor=black)](https://baobid.vercel.app)
-[![CI](https://github.com/Madxfury/BaoBid/actions/workflows/ci.yml/badge.svg)](https://github.com/Madxfury/BaoBid/actions/workflows/ci.yml)
-[![Contract on Sepolia](https://img.shields.io/badge/Sepolia-BaoBidAuction-627EEA?logo=ethereum)](https://sepolia.etherscan.io/address/0x202CbE1bD1c40774D0aDddDeBD436EBd257048eb)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+<p align="center">
+  <a href="https://baobid.vercel.app"><img src="https://img.shields.io/badge/Website-baobid.vercel.app-F5C542?logo=vercel&logoColor=black" alt="Website"></a>&nbsp;
+  <a href="https://github.com/Madxfury/BaoBid/actions/workflows/ci.yml"><img src="https://github.com/Madxfury/BaoBid/actions/workflows/ci.yml/badge.svg" alt="CI"></a>&nbsp;
+  <a href="https://sepolia.etherscan.io/address/0x202CbE1bD1c40774D0aDddDeBD436EBd257048eb"><img src="https://img.shields.io/badge/Sepolia-BaoBidAuction-627EEA?logo=ethereum" alt="Contract on Sepolia"></a>&nbsp;
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License: MIT"></a>
+</p>
 
 <img src="web/src/app/opengraph-image.png" alt="Three BaoBid TAGs, their screens showing a live bid, a win and a payment" width="820">
 
-**[Website](https://baobid.vercel.app)** · **[Every lot on chain](https://baobid.vercel.app/lots)** · **[TAG wallets](https://baobid.vercel.app/tags)** · **[Wiring docs](https://baobid.vercel.app/docs)** · **[Contract](https://baobid.vercel.app/contract)**
+<p align="center">
+  <strong><a href="https://baobid.vercel.app">Website</a></strong>
+  &nbsp;·&nbsp;
+  <strong><a href="https://baobid.vercel.app/lots">Every lot on chain</a></strong>
+  &nbsp;·&nbsp;
+  <strong><a href="https://baobid.vercel.app/tags">TAG wallets</a></strong>
+  &nbsp;·&nbsp;
+  <strong><a href="https://baobid.vercel.app/docs">Wiring docs</a></strong>
+  &nbsp;·&nbsp;
+  <strong><a href="https://baobid.vercel.app/contract">Contract</a></strong>
+</p>
 
 </div>
 
