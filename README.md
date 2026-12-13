@@ -1,6 +1,6 @@
 <div align="center">
 
-# BaoBid
+<h1><img src="web/public/images/logo.png" alt="BaoBid logo" height="56" align="center">&nbsp;BaoBid</h1>
 
 **An anonymous live auction: every bidder holds a hardware wallet in their hand, and nobody sees their name.**
 
@@ -8,9 +8,14 @@ Each bidder holds a **TAG**, built around a [Dabao](https://www.baochip.com/) bo
 The chip shows the price on its own screen, signs every bid with a key that never leaves it,
 and at the hammer pays for the lot from its own wallet on Ethereum Sepolia.
 
+[![Website](https://img.shields.io/badge/website-baobid.vercel.app-F5C542?logo=vercel&logoColor=black)](https://baobid.vercel.app)
 [![CI](https://github.com/Madxfury/BaoBid/actions/workflows/ci.yml/badge.svg)](https://github.com/Madxfury/BaoBid/actions/workflows/ci.yml)
 [![Contract on Sepolia](https://img.shields.io/badge/Sepolia-BaoBidAuction-627EEA?logo=ethereum)](https://sepolia.etherscan.io/address/0x202CbE1bD1c40774D0aDddDeBD436EBd257048eb)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
+<img src="web/src/app/opengraph-image.png" alt="Three BaoBid TAGs, their screens showing a live bid, a win and a payment" width="820">
+
+**[Website](https://baobid.vercel.app)** · **[Every lot on chain](https://baobid.vercel.app/lots)** · **[TAG wallets](https://baobid.vercel.app/tags)** · **[Wiring docs](https://baobid.vercel.app/docs)** · **[Contract](https://baobid.vercel.app/contract)**
 
 </div>
 
@@ -30,13 +35,26 @@ At a live auction, the auctioneer has to trust that the person who raised a hand
 
 No phone, no browser wallet and no pop-ups: the TAG *is* the wallet.
 
-<div align="center">
+## The screens
 
-![TAG switch-on](docs/screens/tag-boot.gif) ![gateway SOLD](docs/screens/gateway-sold.gif)
+Every screen below is rendered from the firmware's own drawing code (`tag/dabao/screen/`, `gateway/baobid_gateway/gw_screen.h`), frame by frame, at the real 128×64 resolution.
 
-*Left: a TAG switching on. Right: the gateway at the hammer. Rendered from the firmware's own drawing code.*
-
-</div>
+<table>
+  <tr>
+    <td align="center" width="20%"><img src="docs/screens/tag-boot.gif" alt="TAG switching on" width="100%"><br><sub><b>TAG: switch-on</b><br>key check, wallet address</sub></td>
+    <td align="center" width="20%"><img src="docs/screens/tag-claim.gif" alt="TAG being claimed" width="100%"><br><sub><b>TAG: claim</b><br>one press signs the owner</sub></td>
+    <td align="center" width="20%"><img src="docs/screens/tag-bid.gif" alt="TAG bidding" width="100%"><br><sub><b>TAG: bidding</b><br>outbid, press, YOU LEAD</sub></td>
+    <td align="center" width="20%"><img src="docs/screens/tag-owner.gif" alt="TAG at its spending limit" width="100%"><br><sub><b>TAG: spending limit</b><br>refuses to bid over it</sub></td>
+    <td align="center" width="20%"><img src="docs/screens/tag-won.gif" alt="TAG winning and paying" width="100%"><br><sub><b>TAG: won and paid</b><br>Press BID to PAY</sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="20%"><img src="docs/screens/tag-paysign.gif" alt="TAG showing the payment check code" width="100%"><br><sub><b>TAG: check code</b><br>ERC-8213 digest to compare</sub></td>
+    <td align="center" width="20%"><img src="docs/screens/tag-lost.gif" alt="TAG losing a lot" width="100%"><br><sub><b>TAG: outbid at the hammer</b><br>sold to another TAG</sub></td>
+    <td align="center" width="20%"><img src="docs/screens/gateway-boot.gif" alt="Gateway switching on" width="100%"><br><sub><b>Gateway: switch-on</b><br>both TAGs link up</sub></td>
+    <td align="center" width="20%"><img src="docs/screens/gateway-bid.gif" alt="Gateway during bidding" width="100%"><br><sub><b>Gateway: live lot</b><br>price, leader, countdown</sub></td>
+    <td align="center" width="20%"><img src="docs/screens/gateway-sold.gif" alt="Gateway at the hammer" width="100%"><br><sub><b>Gateway: SOLD</b><br>hammer, then PAID</sub></td>
+  </tr>
+</table>
 
 ## Why the Baochip
 
@@ -104,6 +122,23 @@ sequenceDiagram
 
 If the winner does not pay within the contract's pay window (60 s), the laptop offers the lot to the runner-up at **its own** last signed bid (`offerToRunnerUp`), and the runner-up's TAG asks for the payment. `auctioneer.py demo --walk-away` rehearses this: the winner is never asked to pay.
 
+## The website
+
+[baobid.vercel.app](https://baobid.vercel.app) is the auction's public record. Everything about lots and payments is read by the visitor's browser straight from the contract on Sepolia, so the site cannot show a sale or a payment the chain does not have.
+
+| Page | What it shows |
+| --- | --- |
+| [`/`](https://baobid.vercel.app) | how a lot works, with the TAG and gateway screens replayed from their firmware, and one bid followed live through the Dabao: TRNG, MMU vault, hash engine, PKE and BIO core |
+| [`/lots`](https://baobid.vercel.app/lots) | every lot closed on chain, its hammer, any runner-up offer and the payment, each linked to its transaction |
+| [`/tags`](https://baobid.vercel.app/tags) | the TAGs: the wallet each Dabao made for itself, its balance and what it paid |
+| [`/tags/1`](https://baobid.vercel.app/tags/1) | the page a TAG's NFC sticker opens: claim it with a name and a limit, which the chip signs on a BID press; the name never leaves the TAG's own screen |
+| [`/live`](https://baobid.vercel.app/live) | the room's big screen: the open lot, the countdown and the bids as they land, then the hammer and the payment on Sepolia |
+| [`/docs`](https://baobid.vercel.app/docs) | pin-to-pin wiring of the TAG and the gateway, with every wire, resistor and bus |
+| [`/contract`](https://baobid.vercel.app/contract) | the verified contract, its live settings, its functions and the EIP-712 type a TAG signs |
+| `/admin` | the auctioneer's dashboard (password): list items with photos, start a lot on the gateway, watch the auction history |
+
+More in [`web/README.md`](web/README.md).
+
 ## Proof: it runs on Sepolia
 
 | What | Link |
@@ -113,7 +148,7 @@ If the winner does not pay within the contract's pay window (60 s), the laptop o
 | TAG 2 wallet, made on the chip | [`0xAF5feA57…0289`](https://sepolia.etherscan.io/address/0xAF5feA571e53d2C3406d5357A6dA1bc441100289) |
 | Live two-TAG auction, lot 7: hammer posted on chain | [`closeLot`](https://sepolia.etherscan.io/tx/0x8c89e02bf53217de5515e63e6f741282906892b9dfe42d0a3ef3eb23a2b53ca3) |
 | … TAG 2 pays 0.0034 ETH from its own wallet | [`pay(7)`](https://sepolia.etherscan.io/tx/0x519826953ccc4f9265cb6bc861ebccaf488b349fa8acdddeb96eed0047bebe39) |
-| Runner-up, lot 11: TAG 2 wins at 1600 and walks away | [`closeLot`](https://sepolia.etherscan.io/tx/0x5313a7e95f9def94060ec5ed49b1742584d5783c658979a043faadc5c7a91fd4) |
+| Runner-up rehearsal, lot 11 (`--walk-away`): TAG 2 wins at 1600 and is not asked to pay | [`closeLot`](https://sepolia.etherscan.io/tx/0x5313a7e95f9def94060ec5ed49b1742584d5783c658979a043faadc5c7a91fd4) |
 | … after the pay window the lot goes to TAG 1 at its own signed bid | [`offerToRunnerUp`](https://sepolia.etherscan.io/tx/0x6c48adb63c5628f9e5de408538ea7027eb58196cab7315598c51006d86f0bafd) |
 | … TAG 1 pays 0.0015 ETH from its own wallet | [`pay(11)`](https://sepolia.etherscan.io/tx/0x004770248c04b66e59934b150aff1963b0c23556dcc4c4e643ec27678c06e17b) |
 
@@ -140,7 +175,7 @@ Known gap: Bluetooth messages from the gateway are not yet authenticated (see Ro
 | [`gateway/`](gateway) | gateway firmware (ESP32, Arduino): dual BLE central, auction rules, OLED, LEDs and sound |
 | [`contracts/`](contracts) | `BaoBidAuction.sol`, its deployment record and its exact compiler input |
 | [`tools/`](tools) | auctioneer console, Sepolia settlement, deploy tools, hardware tests and the CI test suites |
-| [`web/`](web) | the website (Next.js): every lot, payment and TAG wallet, read by the browser straight from Sepolia |
+| [`web/`](web) | the website (Next.js): every lot, payment and TAG wallet read straight from Sepolia, the live room screen, the admin dashboard and the wiring docs |
 
 Each folder has its own README with the wiring, the line protocol and test results.
 
@@ -172,18 +207,27 @@ The TAG build is reproducible: CI, using the pinned SDK and toolchain, produces 
 | TAG (×2) | Dabao (Baochip-1x), XIAO ESP32-C3, SSD1306/SH1106 128×64 OLED, BID push button, LED, slide switch, battery |
 | Gateway | ESP32-WROOM dev board, SH1106 128×64 OLED, green and red LEDs, passive buzzer, slide switch |
 
+Pin-to-pin wiring for both, wire by wire: [baobid.vercel.app/docs](https://baobid.vercel.app/docs).
+
 ## Roadmap
 
 - Authenticate gateway → TAG messages, so the screen itself cannot be spoofed.
 - Move the BID-press check and the spending limit into the MMU vault as well, so a bug in the auction code cannot get a signature either.
 - Keep the key in the Baochip's key slots, so a reflashed board cannot read it.
-- A live room on the website: bids as they happen, not only once a lot is on chain.
 
 ## Credits
 
 - [Dabao C SDK](https://github.com/armstrongsubero/dabao-sdk) (Apache-2.0): the hardware drivers, PKE signing, RRAM and TRNG that the TAG firmware is built on.
 - [debjit-bw/dabao-hardware-experiments](https://github.com/debjit-bw/dabao-hardware-experiments): found that the hash engine's SHA3 mode is the bare Keccak-f permutation and measured its word order, which the TAG's hardware Keccak follows.
-- Built solo for the Dabao hackathon, December 2026.
+- Built solo for the Dabao Hackathon, December 2026.
+
+## Author
+
+Designed and built by **Sanskar Parab**: hardware, firmware, contract and website.
+
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-sanskarparab-0A66C2?logo=linkedin&logoColor=white)](https://www.linkedin.com/in/sanskarparab/)
+[![GitHub](https://img.shields.io/badge/GitHub-Madxfury-181717?logo=github)](https://github.com/Madxfury)
+[![Portfolio](https://img.shields.io/badge/Portfolio-sanskarparab.me-F5C542)](https://www.sanskarparab.me/)
 
 ## License
 
