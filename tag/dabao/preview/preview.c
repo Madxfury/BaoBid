@@ -1,7 +1,9 @@
 /*
  * Renders TAG screens on a desktop, from the same screen.c the Dabao runs.
  *
- *   cc -O2 -o preview preview/preview.c && ./preview <scene> > frames.bin
+ *   cc -O2 -o preview preview/preview.c && ./preview <scene> [name] > frames.bin
+ *
+ * name is the TAG's name in the top bar ("TAG 1" if left out).
  *
  * Writes one 1024-byte frame (fb[8][128]) per 40 ms of the scene.
  * preview/make_gifs.py turns the frames into GIFs.
@@ -51,6 +53,7 @@ int main(int argc, char **argv)
 {
     const char *scene = argc > 1 ? argv[1] : "boot";
     base();
+    if (argc > 2) in.name = argv[2];
     T = 1000;
     if (!strcmp(scene, "boot")) {             /* intro, the name card held to read, the slide to waiting */
         run(11000);
@@ -65,6 +68,10 @@ int main(int argc, char **argv)
         in.notice = 0; count(total, left, 1200); left -= 1200;
         in.mode = SCR_PENDING; in.my_bid = 1300; count(total, left, 450); left -= 450;
         in.mode = SCR_OPEN; in.price = 1300; in.leading = true; count(total, left, left + 400);
+    } else if (!strcmp(scene, "hammer")) {         /* leading as the clock runs out, then the YOU WON fireworks */
+        screen_skip_intro();
+        in.mode = SCR_OPEN; in.price = 1300; in.leading = true; count(30000, 4200, 4200);
+        in.mode = SCR_WON; in.pay = SCR_PAY_NONE; run(2000);
     } else if (!strcmp(scene, "won")) {
         screen_skip_intro();
         in.mode = SCR_OPEN; in.price = 1300; in.leading = true; run(200);

@@ -11,8 +11,11 @@ before the auction and keep it running.
   python3 auctioneer.py claim --tag 1 --name Sanskar --limit 0.01   ask TAG 1 to be claimed
   python3 auctioneer.py claim --tag 1 --release                      ask TAG 1 to be freed
   python3 auctioneer.py --site https://baobid.vercel.app              console that also passes on
-                                         claims made on the website (tap-to-claim); it signs in
-                                         to the site with the operator key in ~/.baobid/deployer.json
+                                         claims made on the website (tap-to-claim), opens the lots
+                                         started from the admin dashboard (and settles them on
+                                         Sepolia when sold), and feeds the website's live screen;
+                                         it signs in to the site with the operator key in
+                                         ~/.baobid/deployer.json
 
 demo also settles a SOLD lot on Sepolia (add --no-pay to skip): the winning
 signed bid is posted to BaoBidAuction, the winner's TAG asks for a BID press
@@ -49,33 +52,106 @@ import urllib.request
 import serial
 
 
+def find_gateway_port():
+    """The gateway's USB port: its CH340 USB-serial chip (VID 1a86), never a TAG's XIAO (usbmodem)."""
+    from serial.tools import list_ports
+    ports = list(list_ports.comports())
+    for p in ports:
+        if p.vid == 0x1A86:
+            return p.device
+    for p in ports:
+        if re.search(r"/cu\.(usbserial|wchusbserial)", p.device):
+            return p.device
+    return None
+
+
 class Gateway:
-    def __init__(self, port, verbose=False):
-        self.ser = serial.Serial()
-        self.ser.port = port
-        self.ser.baudrate = 115200
-        self.ser.timeout = 0.01
-        self.ser.dtr = False
-        self.ser.rts = False
-        self.ser.open()
+    """The gateway over USB. With port "auto" it is found by itself, and when its
+    cable is pulled the console keeps running and picks it up again when it is
+    plugged back in (on any USB socket)."""
+
+    def __init__(self, port="auto", verbose=False):
+        self.want = port
+        self.ser = None
+        self.next_try = 0
+        self.waiting_said = False
         self.t0 = time.time()
         self.buf = b""
         self.lines = []
         self.verbose = verbose
         self.show_status_until = 0
+        self._connect()
+
+    def _connect(self):
+        self.next_try = time.time() + 1
+        port = find_gateway_port() if self.want == "auto" else self.want
+        if not port or (self.want == "auto" and not os.path.exists(port)):
+            if not self.waiting_said:
+                print(f"{time.strftime('%H:%M:%S')}  Waiting for the gateway on USB (plug it in) ...")
+                self.waiting_said = True
+            return False
+        try:
+            ser = serial.Serial()
+            ser.port = port
+            ser.baudrate = 115200
+            ser.timeout = 0.01
+            ser.dtr = False
+            ser.rts = False
+            ser.open()
+        except (serial.SerialException, OSError) as e:
+            if not self.waiting_said:
+                print(f"{time.strftime('%H:%M:%S')}  Gateway port {port} busy or not ready ({e}); trying again ...")
+                self.waiting_said = True
+            return False
+        self.ser, self.buf, self.waiting_said = ser, b"", False
+        print(f"{time.strftime('%H:%M:%S')}  Gateway found on {port}")
+        return True
+
+    def _lost(self, e):
+        try:
+            self.ser.close()
+        except Exception:
+            pass
+        self.ser = None
+        self.lines.append((time.time(), "GW GONE"))
+        if LIVE:
+            LIVE.add("GW GONE")
+        print(f"{time.strftime('%H:%M:%S')}  Gateway unplugged ({e.__class__.__name__}). Waiting for it on USB ...")
+        self.waiting_said = True
+
+    @property
+    def connected(self):
+        return self.ser is not None
 
     def stamp(self):
         return f"{time.time() - self.t0:8.3f}"
 
     def send(self, line, show=True):
-        self.ser.write((line + "\n").encode())
+        if not self.ser:
+            if show:
+                print(f"not sent, the gateway is not plugged in: {line}")
+            return
+        try:
+            self.ser.write((line + "\n").encode())
+        except (serial.SerialException, OSError) as e:
+            self._lost(e)
+            return
         if line.strip() == "status":
             self.show_status_until = time.time() + 1.5
         if show and self.verbose:
             print(f"{self.stamp()}  laptop -> gateway  {line}")
 
     def poll(self):
-        self.buf += self.ser.read(4096)
+        if not self.ser:
+            if time.time() >= self.next_try:
+                self._connect()
+            time.sleep(0.01)
+            return []
+        try:
+            self.buf += self.ser.read(4096)
+        except (serial.SerialException, OSError) as e:
+            self._lost(e)
+            return []
         new = []
         while b"\n" in self.buf:
             raw, self.buf = self.buf.split(b"\n", 1)
@@ -84,6 +160,8 @@ class Gateway:
                 continue
             self.lines.append((time.time(), text))
             new.append(text)
+            if LIVE and text.startswith("GW ") and not text.startswith("GW HELP "):
+                LIVE.add(text)
             if self.verbose:
                 if not re.match(r"^\d< HB ", text) or self.verbose > 1:
                     print(f"{self.stamp()}  {text}")
@@ -106,6 +184,8 @@ class Gateway:
     def tag_state(self, tag):
         """The TAG's latest link state from the gateway: searching, linking, linked, ready, off, or None."""
         for _, text in reversed(self.lines):
+            if text == "GW GONE":       # unplugged since: nothing is known
+                return None
             m = re.match(rf"^GW TAG {tag} (\w+)$", text)
             if m:
                 return m.group(1)
@@ -150,7 +230,14 @@ def describe(text, show_status=False):
             return f"TAG {tag} bid {amount}: too late, the price is already {price}"
         if why == "leading":
             return f"TAG {tag} bid {amount} while leading: refused"
+        if why == "wallet":
+            return f"TAG {tag} bid {amount}: refused, its wallet can pay at most {price} ({int(price) / 1e6:.4f} ETH)"
         return f"TAG {tag} bid {amount}: refused, lot {lot} is closed"
+    m = re.match(r"^GW CAP (\d) (\d+|off)$", text)
+    if m:
+        if m.group(2) == "off":
+            return f"TAG {m.group(1)}: wallet limit off"
+        return f"TAG {m.group(1)}: wallet covers bids up to {m.group(2)} ({int(m.group(2)) / 1e6:.4f} ETH)"
     m = re.match(r"^GW LEFT (\d+) (\d+)$", text)
     if m:
         s = int(m.group(2))
@@ -182,9 +269,18 @@ def describe(text, show_status=False):
 
 # ---------------------------------------------------------------- console
 
-def console(gw, relay=None):
+def console(gw, relay=None, pay=True):
     print(__doc__.split("Console commands")[1].split("Add -v")[0].strip("\n :"))
     print()
+    if relay:
+        global LIVE
+        LIVE = LivePusher(relay)
+        if pay:
+            warm_up()
+            cap_keeper(gw)
+        print(f"Live screen: {relay.site}/live  (lots opened from {relay.site}/admin are settled on Sepolia"
+              + (")" if pay else ", except with --no-pay)"))
+        print()
     typed = queue.Queue()
 
     def reader():
@@ -195,8 +291,10 @@ def console(gw, relay=None):
     threading.Thread(target=reader, daemon=True).start()
     while True:
         gw.poll()
+        if relay and pay:
+            learn_wallets(gw)
         if relay:
-            relay_once(gw, relay)
+            relay_once(gw, relay, pay)
         try:
             line = typed.get_nowait()
         except queue.Empty:
@@ -237,6 +335,24 @@ class Relay:
             self.acct = Account.from_key(json.load(open(keyfile))["key"])
         self.next_poll = 0
         self.warned = False
+        self._got = queue.Queue()     # (pending, open) answers from the polling thread
+        threading.Thread(target=self._poller, daemon=True).start()
+
+    def _poller(self):
+        """Asks the website every 2 s from its own thread, so a slow answer never
+        holds up reading the gateway (and the live screen)."""
+        while True:
+            try:
+                out = self.call("GET")
+                if self.warned:
+                    print("website relay: connected again")
+                self.warned = False
+                self._got.put((out.get("pending", []), out.get("open")))
+            except Exception as e:
+                if not self.warned:
+                    print(f"website relay: {e} (retrying every 2 s)")
+                    self.warned = True
+            time.sleep(2)
 
     def auth(self):
         """The operator's signature over "BaoBid relay <now>" (just "Bearer dev" for a local site)."""
@@ -247,8 +363,8 @@ class Relay:
         sig = self.acct.sign_message(encode_defunct(text=f"BaoBid relay {ts}")).signature.hex()
         return f"BaoBid {ts}.0x{sig.removeprefix('0x')}"
 
-    def call(self, method, body=None):
-        req = urllib.request.Request(self.site + "/api/relay", method=method,
+    def call(self, method, body=None, path="/api/relay"):
+        req = urllib.request.Request(self.site + path, method=method,
                                      data=json.dumps(body).encode() if body is not None else None,
                                      headers={"Authorization": self.auth(), "Content-Type": "application/json",
                                               "User-Agent": "baobid-auctioneer"})
@@ -256,18 +372,17 @@ class Relay:
             return json.loads(res.read())
 
     def pending(self):
-        if time.time() < self.next_poll:
-            return []
-        self.next_poll = time.time() + 2
+        """Claims for the TAGs, and a lot the dashboard wants opened (or None)."""
         try:
-            out = self.call("GET")
-            self.warned = False
-            return out.get("pending", [])
+            return self._got.get_nowait()
+        except queue.Empty:
+            return [], None
+
+    def report_open(self, req, status, lot=None, detail=None):
+        try:
+            self.call("POST", {"id": req["id"], "status": status, "lot": lot, "detail": detail}, path="/api/relay/open")
         except Exception as e:
-            if not self.warned:
-                print(f"website relay: {e} (retrying every 2 s)")
-                self.warned = True
-            return []
+            print(f"website relay: could not report the lot {status}: {e}")
 
     def report(self, req, status, detail=None, claim=None, nonce=None):
         try:
@@ -277,11 +392,106 @@ class Relay:
             print(f"website relay: could not report {status}: {e}")
 
 
+class LivePusher:
+    """Passes on every gateway line, and each step taken on Sepolia, to <site>/api/live,
+    so the website's live screen shows the auction as it happens. Sends from its own
+    thread, so the console never waits on it: a line goes out as soon as it arrives
+    (with whatever else came in the same few ms), and a heartbeat at least every 5 s."""
+
+    def __init__(self, relay):
+        self.relay = relay
+        self.q = queue.Queue()
+        self.warned = False
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def add(self, text):
+        self.q.put({"atMs": int(time.time() * 1000), "text": text})
+
+    def note(self, text):
+        self.add("NOTE " + text)
+
+    def run(self):
+        last = 0
+        while True:
+            lines = []
+            try:
+                lines.append(self.q.get(timeout=0.5))
+                time.sleep(0.01)          # gather the lines of the same moment (BID, ACK, PRICE)
+            except queue.Empty:
+                pass
+            while not self.q.empty() and len(lines) < 400:
+                lines.append(self.q.get())
+            if not lines and time.time() - last < 5:
+                continue
+            try:
+                self.relay.call("POST", {"sentMs": int(time.time() * 1000), "lines": lines}, path="/api/live")
+                last = time.time()
+                if self.warned:
+                    print("website live screen: connected again")
+                self.warned = False
+            except Exception as e:
+                for l in lines[-200:]:  # keep the newest for the next try
+                    self.q.put(l)
+                if not self.warned:
+                    print(f"website live screen: {e} (retrying)")
+                    self.warned = True
+                time.sleep(2)
+
+
+LIVE = None      # the LivePusher, when the console runs with --site
+SITE_LOTS = {}   # lot number -> (index in gw.lines when it was opened, title): lots opened from the dashboard
 _held = set()
 
 
-def relay_once(gw, relay):
-    for req in relay.pending():
+def open_from_site(gw, relay, req):
+    """The dashboard asked for one of its items to go under the hammer: open it on the gateway."""
+    title = re.sub(r"[^\x20-\x7e]", "?", req["title"])[:42]
+    print(f"website: open \"{title}\" at {req['startPrice']}, step {req['step']}, {req['seconds']} s")
+    relay.report_open(req, "sent")
+    push_caps(gw)      # the gateway may have restarted since the last limits
+    start = len(gw.lines)
+    gw.send(f"open {req['startPrice']} {req['step']} {req['seconds']} {title}")
+    m = gw.wait_for(r"^GW (LOT (\d+) open |ERR .*)", 4)
+    if not m or not m.group(1).startswith("LOT"):
+        why = m.group(1)[4:] if m else "the gateway did not answer"
+        print(f"website: lot not opened ({why})")
+        relay.report_open(req, "failed", detail=why)
+        return
+    lot = int(m.group(2))
+    SITE_LOTS[lot] = (start, title)
+    if LIVE:
+        LIVE.add(f"LINK {lot} {req['itemId']}")
+    relay.report_open(req, "open", lot=lot)
+
+
+_settle_from = 0
+
+
+def settle_site_lots(gw, pay=True):
+    """A lot the dashboard opened was SOLD: record it on Sepolia and have the winning TAG pay."""
+    global _settle_from
+    while _settle_from < len(gw.lines):
+        text = gw.lines[_settle_from][1]
+        _settle_from += 1
+        m = re.match(r"^GW CLOSE (\d+) SOLD ", text)
+        if m and int(m.group(1)) in SITE_LOTS and pay:
+            start, title = SITE_LOTS.pop(int(m.group(1)))
+            print()
+            try:
+                settle(gw, m.group(1), start, title)
+            except Exception as e:
+                print(f"settling lot {m.group(1)} failed: {e}")
+                if LIVE:
+                    LIVE.note(f"settling lot {m.group(1)} failed: {e}")
+            _settle_from = len(gw.lines)
+
+
+def relay_once(gw, relay, pay=True):
+    settle_site_lots(gw, pay)
+    pending, open_req = relay.pending()
+    if open_req:
+        open_from_site(gw, relay, open_req)
+    for req in pending:
         if gw.tag_state(req["tag"]) != "ready":
             # keep it waiting on the website until the TAG's link is up (the site gives up after 2 min)
             if req["id"] not in _held:
@@ -433,13 +643,115 @@ def selftest(gw):
 
 # ---------------------------------------------------------------- demo
 
+_SETTLER = None
+_SETTLER_LOCK = threading.Lock()
+WALLETS = {}    # TAG number -> its wallet address (asked once, it never changes)
+
+
+def get_settler(log=print):
+    """One Sepolia connection for the whole session, made ahead of time (warm_up),
+    so a SOLD lot goes on chain without waiting for it."""
+    global _SETTLER
+    with _SETTLER_LOCK:
+        if _SETTLER is None:
+            from settle import Settler
+            _SETTLER = Settler(log=log)
+        _SETTLER.log = log
+        return _SETTLER
+
+
+def warm_up():
+    def run():
+        try:
+            st = get_settler()
+            st.pay_window()
+        except Exception as e:
+            print(f"Sepolia: not reachable yet ({e}); will try again at the first SOLD lot")
+    threading.Thread(target=run, daemon=True).start()
+
+
+NO_WALLET = set()   # TAGs whose ADDR did not come back in time: asked again at the next SOLD lot
+CAPS = {}           # TAG number -> most its wallet can pay, in units (balance less the payment's gas)
+
+
+def push_caps(gw):
+    for n, units in CAPS.items():
+        gw.send(f"cap {n} {units}", show=False)
+
+
+def cap_keeper(gw):
+    """Every 10 s: each wallet's balance -> the gateway's per-TAG bid limit, so a TAG
+    can never bid more than it can pay (the gateway refuses the bid: NAK wallet)."""
+    from settle import PAY_GAS, UNIT_WEI
+
+    def run():
+        warned = False
+        while True:
+            try:
+                st = get_settler()
+                base = st.w3.eth.get_block("latest")["baseFeePerGas"]
+                reserve = PAY_GAS * (3 * base + st.w3.to_wei(1.5, "gwei"))
+                for n, w in list(WALLETS.items()):
+                    CAPS[n] = max(0, st.balance(w) - reserve) // UNIT_WEI
+                push_caps(gw)
+                warned = False
+            except Exception as e:
+                if not warned:
+                    print(f"wallet limits: could not read balances ({e}); retrying")
+                    warned = True
+            time.sleep(10)
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+def learn_wallets(gw):
+    """Ask each READY TAG once for its wallet (from the console's own loop)."""
+    for n in (1, 2):
+        if n not in WALLETS and n not in NO_WALLET and gw.tag_state(n) == "ready":
+            if not wallet_of(gw, n, timeout=2):
+                NO_WALLET.add(n)
+
+
+def wallet_of(gw, n, timeout=3):
+    if n not in WALLETS:
+        gw.send(f"{n} ADDR", show=False)
+        a = gw.wait_for(rf"^{n}< ADDR (0x[0-9a-fA-F]{{40}})", timeout)
+        if a:
+            WALLETS[n] = a.group(1)
+    return WALLETS.get(n)
+
+
 def settle(gw, lot, start, title, walk_away=False):
-    """Hammer on chain and payment from the winning TAG, through the gateway."""
-    from settle import Settler, UNIT_WEI
+    """Hammer on chain and payment from the winning TAG, through the gateway.
+
+    The TAG is asked to pay as soon as the hammer is SENT (not mined): its BID press
+    and the block happen at the same time, and the payment is broadcast once the
+    hammer is in. Whatever goes wrong, the TAGs are never left on "waiting to pay":
+    the gateway is told to clear their screens."""
     lot = int(lot)
 
     def say(msg):
         print(f"{time.strftime('%H:%M:%S')}  {msg}")
+        if LIVE:
+            LIVE.note(msg)
+
+    def give_up(note, why):
+        say(why)
+        gw.send(f"paynote {note}"[:30], show=False)
+        end = time.time() + 5          # let the note be read, then clear the TAGs' screens
+        while time.time() < end:
+            gw.poll()
+        gw.send("idle", show=False)
+        return 1
+
+    try:
+        return _settle(gw, lot, start, title, walk_away, say, give_up)
+    except Exception as e:
+        return give_up("not settled", f"settling lot {lot} failed: {e}")
+
+
+def _settle(gw, lot, start, title, walk_away, say, give_up):
+    from settle import UNIT_WEI, calldata_digest
 
     def lines_since(i):
         return [t for _, t in gw.lines[i:]]
@@ -459,16 +771,6 @@ def settle(gw, lot, start, title, walk_away=False):
                 return b.group(1)
         return None
 
-    wallets = {}
-    for n in (1, 2):
-        gw.send(f"{n} ADDR", show=False)
-        a = gw.wait_for(rf"^{n}< ADDR (0x[0-9a-fA-F]{{40}})", 4)
-        if a:
-            wallets[n] = a.group(1)
-    if winner not in wallets:
-        say(f"TAG {winner} did not tell its wallet address; cannot settle.")
-        return 1
-
     # the runner-up: the other TAG's highest accepted bid
     runner = None
     for t in lines_since(start):
@@ -476,35 +778,66 @@ def settle(gw, lot, start, title, walk_away=False):
         if r and int(r.group(1)) != winner and (runner is None or int(r.group(2)) > runner[1]):
             runner = (int(r.group(1)), int(r.group(2)))
 
-    st = Settler(log=say)
-    window = st.pay_window()
-    gw.send("paynote recording on chain", show=False)
+    wallet = wallet_of(gw, winner)
+    if not wallet:
+        return give_up("not settled", f"Lot {lot} was not settled on chain.")
     sig = bid_sig(winner, price)
     if not sig:
-        say("No signed bid for the winning amount; cannot settle.")
-        return 1
-    st.hammer(lot, price, sig, wallets[winner], title)
+        return give_up("bid not signed", "No signed bid for the winning amount; cannot settle.")
 
-    def attempt(n, amount, seconds):
-        wallet = wallets[n]
-        nonce, gas, fee, tip = st.pay_request(lot, amount, wallet)
+    st = get_settler(say)
+    window = st.pay_window()
+
+    def quote(n, amount):
+        """The PAY line's numbers, or None (said why) when the wallet cannot cover it."""
+        nonce, gas, fee, tip, bal = st.pay_quote(WALLETS[n], amount)
+        need = amount * UNIT_WEI + gas * fee
+        if bal < need:
+            say(f"TAG {n}'s wallet holds {bal / 1e18:.5f} ETH but this lot needs {need / 1e18:.5f}: "
+                f"send Sepolia ETH to {WALLETS[n]}")
+            return None
+        return nonce, gas, fee, tip
+
+    q = quote(winner, price)
+    if not q:
+        return give_up(f"TAG {winner} wallet low", "Not recorded on chain, so the lot can be run again.")
+
+    gw.send("paynote recording on chain", show=False)
+    hammer = st.hammer_send(lot, price, sig, wallet, title)
+
+    def attempt(n, amount, seconds, q, hammer=None):
+        nonce, gas, fee, tip = q
         pay_line = f"{n} PAY {lot} {amount} {nonce} {gas} {fee} {tip}"
         gw.send(pay_line, show=False)
         gw.send(f"paynote TAG {n}: BID to pay", show=False)  # the gateway shows 21 characters
         say(f"TAG {n}: press BID to pay {amount / 1e6} ETH ({seconds} s)")
-        from settle import calldata_digest
         d = calldata_digest(lot)
         print(f"TAG {n}: its screen shows check {d[2:6]}…{d[-4:]} (Calldata Digest {d})")
-        end, last_resend = time.time() + seconds, time.time()
+        hammer_ok = None if hammer else True
+        end, last_resend, last_check = time.time() + seconds, time.time(), 0
         while time.time() < end:
+            if hammer_ok is None and time.time() - last_check > 2:
+                last_check = time.time()
+                hammer_ok = st.mined(hammer)
+                if hammer_ok:
+                    say(f"hammer: lot {lot} closed on chain")
+                elif hammer_ok is False:
+                    raise RuntimeError("the hammer transaction reverted")
             for t in gw.poll():
                 p = re.match(rf"^{n}< PAYTX {lot} {nonce} ([0-9a-f]{{128}})$", t)
                 if p:
                     gw.send("paynote paying on Sepolia...", show=False)
-                    ok, url = st.broadcast(lot, amount, nonce, gas, fee, tip, p.group(1), wallet)
+                    if hammer_ok is None:           # the press came before the block: wait for it
+                        if not st.wait_mined(hammer):
+                            raise RuntimeError("the hammer transaction reverted")
+                        say(f"hammer: lot {lot} closed on chain")
+                    ok, url = st.broadcast(lot, amount, nonce, gas, fee, tip, p.group(1), WALLETS[n])
                     gw.send(f"{n} PAID {lot} {'ok' if ok else 'fail'}", show=False)
                     gw.send(f"paynote {'PAID ' + str(amount / 1e6) + ' ETH' if ok else 'payment failed'}", show=False)
                     say(("PAID" if ok else "PAYMENT FAILED") + f": TAG {n}, {amount / 1e6} ETH  {url}")
+                    left = st.balance(WALLETS[n]) / 1e18
+                    if left < 0.01:
+                        say(f"TAG {n}'s wallet has {left:.5f} ETH left: top it up before the next lots")
                     return ok
                 # the TAG lost the request (a resync re-sends the lot): ask again
                 if re.match(rf"^{n}< HB .* st=won .*pay=0", t) and time.time() - last_resend > 3:
@@ -515,24 +848,24 @@ def settle(gw, lot, start, title, walk_away=False):
     if walk_away:
         gw.send(f"paynote TAG {winner} walked away", show=False)
         say(f"TAG {winner} walks away (--walk-away): it is not asked to pay; waiting out the {window} s pay window")
-    elif attempt(winner, price, window - 10):
+        st.wait_mined(hammer)
+    elif attempt(winner, price, window - 10, q, hammer):
         return 0
     else:
         say(f"TAG {winner} did not pay in time.")
-    if not runner or runner[0] not in wallets or not bid_sig(*runner):
-        gw.send("paynote not paid", show=False)
-        say("No runner-up bid to offer the lot to.")
-        return 1
+    if not runner or not bid_sig(*runner) or not wallet_of(gw, runner[0]):
+        return give_up("not paid", "No runner-up bid to offer the lot to.")
     n2, amount2 = runner
+    q2 = quote(n2, amount2)
+    if not q2:
+        return give_up(f"TAG {n2} wallet low", f"TAG {n2} cannot pay either.")
     gw.send(f"paynote offering to TAG {n2}", show=False)
-    st.offer_runner_up(lot, amount2, bid_sig(n2, amount2), wallets[n2])
+    st.offer_runner_up(lot, amount2, bid_sig(n2, amount2), WALLETS[n2])
     gw.send(f"award {n2} {amount2}", show=False)
     time.sleep(1)
-    if attempt(n2, amount2, window - 10):
+    if attempt(n2, amount2, window - 10, quote(n2, amount2) or q2):
         return 0
-    gw.send("paynote not paid", show=False)
-    say(f"TAG {n2} did not pay either.")
-    return 1
+    return give_up("not paid", f"TAG {n2} did not pay either.")
 
 
 def demo(gw, seconds, price, step, title, pay=True, walk_away=False):
@@ -580,12 +913,12 @@ def demo(gw, seconds, price, step, title, pay=True, walk_away=False):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("mode", nargs="?", default="console", choices=["console", "selftest", "demo", "claim"])
-    ap.add_argument("--port", default="/dev/cu.usbserial-10")
+    ap.add_argument("--port", default="auto", help="the gateway's serial port, or auto (default): found by itself, and found again after a replug")
     ap.add_argument("--seconds", type=int, default=60)
     ap.add_argument("--price", type=int, default=1000)
     ap.add_argument("--step", type=int, default=100)
     ap.add_argument("--title", default="Vintage film camera")
-    ap.add_argument("--no-pay", action="store_true", help="demo: skip the Sepolia payment")
+    ap.add_argument("--no-pay", action="store_true", help="demo, console --site: skip the Sepolia payment")
     ap.add_argument("--walk-away", action="store_true", help="demo: the winner is not asked to pay, so the runner-up gets the lot")
     ap.add_argument("--tag", type=int, choices=[1, 2], default=1, help="claim: which TAG")
     ap.add_argument("--name", help="claim: the owner's name (1-12 of A-Z a-z 0-9 . _ -)")
@@ -606,7 +939,7 @@ def main():
         sys.exit(0 if isinstance(claim(gw, args.tag, None if args.release else args.name, args.limit), dict) else 1)
     if args.mode == "demo":
         sys.exit(demo(gw, args.seconds, args.price, args.step, args.title, not args.no_pay, args.walk_away))
-    sys.exit(console(gw, Relay(args.site) if args.site else None))
+    sys.exit(console(gw, Relay(args.site) if args.site else None, not args.no_pay))
 
 
 if __name__ == "__main__":

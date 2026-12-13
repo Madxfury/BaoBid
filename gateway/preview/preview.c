@@ -17,7 +17,7 @@ static uint32_t T;
 static void base(void)
 {
     memset(&in, 0, sizeof in);
-    in.version = "6";
+    in.version = "8";
     in.tag[0] = in.tag[1] = GW_T_READY;
     in.title = "Vintage film camera";
     in.lot = 12; in.price = 1000; in.step = 100; in.leader = -1;
@@ -51,7 +51,7 @@ int main(int argc, char **argv)
     if (!strcmp(scene, "boot")) {                 /* switch-on, TAGs link up */
         in.tag[0] = in.tag[1] = GW_T_SEARCHING;
         gw_screen_restart(T);
-        run(4400);
+        run(8000);
         in.tag[0] = GW_T_LINKING; run(900);
         in.tag[0] = GW_T_READY; run(1200);
         in.tag[1] = GW_T_LINKING; run(700);
@@ -70,6 +70,30 @@ int main(int argc, char **argv)
         in.note = "TAG 1: BID to pay"; run(1600);
         in.note = "paying on Sepolia..."; run(1600);
         in.note = "PAID 0.0013 ETH"; run(2000);
+    } else if (!strcmp(scene, "replay")) {        /* lot 13 on Sepolia, for the website's landing page */
+        /* from switch-on: intro, name card, TAGs link up, lobby */
+        in.title = "Final TAG test"; in.lot = 13;
+        in.tag[0] = in.tag[1] = GW_T_SEARCHING;
+        gw_screen_restart(T);
+        run(5200);
+        in.tag[0] = GW_T_LINKING; run(700);
+        in.tag[0] = GW_T_READY; run(900);
+        in.tag[1] = GW_T_LINKING; run(600);
+        in.tag[1] = GW_T_READY; run(3600);
+        in.phase = GW_OPEN; in.lot = 13;
+        /* seconds left when each bid landed: 1100 TAG 1, 1200 TAG 2, ... 1500 TAG 1 */
+        static const uint32_t at[] = { 22, 18, 14, 10, 6 };
+        uint32_t total = 25000, left = 25000;
+        for (int i = 0; i < 5; i++) {
+            uint32_t until = at[i] * 1000u;
+            count(total, left, left - until); left = until;
+            in.price += 100; in.leader = i % 2;
+        }
+        count(total, left, left);
+        in.phase = GW_SOLD; run(4600);
+        in.note = "TAG 1: BID to pay"; run(1800);
+        in.note = "paying on Sepolia..."; run(1600);
+        in.note = "PAID 0.0015 ETH"; run(2600);
     } else if (!strcmp(scene, "unsold")) {
         G.started = true; G.boot_done = true;
         in.phase = GW_OPEN; run(200);

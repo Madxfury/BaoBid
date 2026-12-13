@@ -63,6 +63,8 @@ uint32_t lastShownLeft = 0;
 uint32_t resultAt = 0;     // when the lot closed
 uint32_t lotTotalMs = 0;   // longest countdown of this lot, for the screen's bar
 char payNote[22] = "";     // payment status from the laptop, shown under SOLD
+uint32_t walletCap[cfg::NTAGS];   // most each TAG's wallet can pay (units), set by the laptop; UINT32_MAX = no limit
+bool walletCapInit = false;
 char gatewayMac[18];
 
 // ---------- helpers ----------
@@ -217,7 +219,16 @@ void onBid(int t, const char *text, uint32_t now) {
     return;
   }
   int n = t + 1;
-  switch (auction::judge(lot, t, lotId, amount, now)) {
+  auction::Verdict v = auction::judge(lot, t, lotId, amount, now);
+  if (v == auction::ACCEPT && walletCapInit && amount > walletCap[t]) {   // more than its wallet holds
+    sendf(t, "NAK %lu wallet %lu", lot.id, lot.price);
+    lot.refused++;
+    usb("GW BID %lu %d %lu NAK wallet %lu", lot.id, n, amount, walletCap[t]);
+    speaker.play(TUNE(tunes::REFUSED));
+    leds.flashRed(now, 250);
+    return;
+  }
+  switch (v) {
     case auction::ACCEPT:
       lot.price = amount;
       lot.leader = t;
@@ -472,6 +483,23 @@ void onUsbLine(String line, uint32_t now) {
     for (int t = 0; t < cfg::NTAGS; t++) syncTag(t, now);
     return;
   }
+  if (cmd == "cap") {           // "cap <tag> <units>|off": the most this TAG's wallet can pay
+    uint32_t n, units = UINT32_MAX;
+    int sp2 = args.indexOf(' ');
+    String u = sp2 < 0 ? String() : args.substring(sp2 + 1);
+    if (sp2 < 0 || !auction::parseU32(args.substring(0, sp2).c_str(), cfg::NTAGS, n) || n < 1 ||
+        (u != "off" && !auction::parseU32(u.c_str(), auction::MAX_PRICE, units))) {
+      usb("GW ERR usage: cap <tag> <units>|off");
+      return;
+    }
+    if (!walletCapInit) { for (int t = 0; t < cfg::NTAGS; t++) walletCap[t] = UINT32_MAX; walletCapInit = true; }
+    if (walletCap[n - 1] != units) {
+      walletCap[n - 1] = units;
+      if (units == UINT32_MAX) usb("GW CAP %lu off", n);
+      else usb("GW CAP %lu %lu", n, units);
+    }
+    return;
+  }
   if (cmd == "paynote") {       // "paynote <text>": the laptop's payment status for the gateway screen
     snprintf(payNote, sizeof(payNote), "%s", args.c_str());
     return;
@@ -485,7 +513,7 @@ void onUsbLine(String line, uint32_t now) {
     return;
   }
   if (cmd == "help") {
-    usb("GW HELP open <price> <step> <seconds> <title> | close | cancel | idle | time <seconds> | award <tag> <price> | paynote <text> | status | beep | 1|2|* <line>");
+    usb("GW HELP open <price> <step> <seconds> <title> | close | cancel | idle | time <seconds> | award <tag> <price> | cap <tag> <units>|off | paynote <text> | status | beep | 1|2|* <line>");
     return;
   }
   usb("GW ERR unknown command: %s", line.c_str());

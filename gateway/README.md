@@ -111,6 +111,7 @@ Laptop to gateway:
 | `status` | `GW TAG`, `GW LOT` and `GW STATUS` lines |
 | `beep` | play a test tune, flash both LEDs |
 | `award <n> <price>` | after a SOLD lot: the winner did not pay, the lot goes to TAG n at `price`; both TAGs are sent the new result |
+| `cap <n> <units>\|off` | the most TAG n's wallet can pay; a bid above it is refused with `NAK <lot> wallet <price>`, so a lot is never sold to a TAG that cannot pay for it |
 | `paynote <text>` | payment status shown at the bottom of the SOLD screen (up to 21 characters) |
 | `1 <line>`, `2 <line>`, `* <line>` | send a raw line to TAG 1, TAG 2 or both (tests) |
 
@@ -125,7 +126,8 @@ Gateway to laptop:
 | `GW TAG <n> searching\|linking\|linked\|ready\|off` | TAG n's state changed |
 | `GW LOT <lot> open price=<p> step=<s> secs=<t> title=<title>` | lot opened |
 | `GW BID <lot> <n> <amount> ACK [repeat]` | TAG n's bid accepted |
-| `GW BID <lot> <n> <amount> NAK stale\|leading <price>` / `NAK closed` | TAG n's bid refused |
+| `GW BID <lot> <n> <amount> NAK stale\|leading <price>` / `NAK closed` / `NAK wallet <cap>` | TAG n's bid refused |
+| `GW CAP <n> <units>\|off` | TAG n's wallet cap changed |
 | `GW PRICE <lot> <price> leader=<n>` | new highest bid |
 | `GW LEFT <lot> <seconds>` | every 10 s and each of the last 5 seconds |
 | `GW CLOSE <lot> SOLD <n> <price>` / `UNSOLD <price>` | lot closed |
@@ -159,4 +161,6 @@ Red also blinks briefly every 2 s while a TAG is not ready.
 - Gateway firmware 4 (2026-12-12): the animated screens above, 30 frames a second with only changed columns sent. Live lot 13 with both TAGs: 5 bids, all accepted, sold to TAG 1 at 1500 and paid from its wallet.
 - Gateway firmware 5 (2026-12-12): asks each TAG for its owner on link-up (`GW OWNER`) and shows names in place of TAG 1 / TAG 2.
 - Gateway firmware 6 (2026-12-13), anonymous bidding: the room's screen only ever says `TAG 1` / `TAG 2` (`TAG 1 LEADS`, `TAG 1 WINS`), never an owner's name. The `GW OWNER` line and the `ADDR` request on link-up are gone, and from TAG firmware 13 the TAGs no longer send their owner's name anyway.
+- Gateway firmware 7 (2026-12-13): the BaoBid name card after the switch-on intro now stays up 4.8 s (was 1.2 s), as long as on the TAGs, then slides away as before.
+- Gateway firmware 8 (2026-12-13): the laptop tells the gateway how much each TAG's wallet can pay (`cap`), and the gateway refuses a bid above it, so the hammer never falls on a bid its TAG cannot pay.
 - Not yet: Bluetooth messages are not authenticated, so someone in range could pose as the gateway and show a wrong lot on a TAG. Bids and payments are still safe: each is signed on the TAG for exactly what its screen shows, and the contract checks every signature.
