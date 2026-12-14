@@ -15,7 +15,7 @@ export async function POST(req: Request, ctx: RouteContext<"/api/admin/items/[id
   const now = Date.now();
   const live = await getLive();
   if (now - live.state.laptopSeenMs > LAPTOP_TIMEOUT_MS) {
-    return fail("The laptop is not connected. Start tools/auctioneer.py with --site first.");
+    return fail("The laptop is not connected. Switch it on and check its BaoBid service: tools/auctioneer-service.sh status.");
   }
   if (live.state.lot?.phase === "open") return fail(`Lot ${live.state.lot.id} is still open on the gateway.`);
   const pending = await getOpenRequest();

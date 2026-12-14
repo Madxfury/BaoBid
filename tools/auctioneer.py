@@ -269,8 +269,17 @@ def describe(text, show_status=False):
 
 # ---------------------------------------------------------------- console
 
-def console(gw, relay=None, pay=True):
-    print(__doc__.split("Console commands")[1].split("Add -v")[0].strip("\n :"))
+def console(gw, relay=None, pay=True, service=False):
+    if service:
+        # Under launchd (tools/auctioneer-service.sh) there is no terminal: nothing is typed,
+        # and the input closes at once. Keep running; the website's dashboard drives the lots.
+        print(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  BaoBid auctioneer running as a background service"
+              + (f" for {relay.site}" if relay else " (no --site: nothing to take lots from)"))
+        if relay and not relay.acct and not re.match(r"https?://(localhost|127\.0\.0\.1)", relay.site):
+            print(f"{time.strftime('%H:%M:%S')}  No operator key in ~/.baobid/deployer.json: the website will refuse "
+                  "this laptop (401) and show it offline. Put the deployer key there and restart the service.")
+    else:
+        print(__doc__.split("Console commands")[1].split("Add -v")[0].strip("\n :"))
     print()
     if relay:
         global LIVE
@@ -288,7 +297,8 @@ def console(gw, relay=None, pay=True):
             typed.put(line.strip())
         typed.put("quit")
 
-    threading.Thread(target=reader, daemon=True).start()
+    if not service:
+        threading.Thread(target=reader, daemon=True).start()
     while True:
         gw.poll()
         if relay and pay:
@@ -925,8 +935,12 @@ def main():
     ap.add_argument("--limit", default="0.01", help="claim: most the TAG may bid, in ETH")
     ap.add_argument("--release", action="store_true", help="claim: free the TAG instead")
     ap.add_argument("--site", help="console: pass on claims made on this website, e.g. https://baobid.vercel.app")
+    ap.add_argument("--service", action="store_true",
+                    help="console: run with no terminal (tools/auctioneer-service.sh): never quits on closed input")
     ap.add_argument("-v", "--verbose", action="count", default=0)
     args = ap.parse_args()
+    if args.service:
+        sys.stdout.reconfigure(line_buffering=True)   # the log file shows each line as it happens
     gw = Gateway(args.port, args.verbose)
     if args.mode == "selftest":
         sys.exit(selftest(gw))
@@ -939,7 +953,7 @@ def main():
         sys.exit(0 if isinstance(claim(gw, args.tag, None if args.release else args.name, args.limit), dict) else 1)
     if args.mode == "demo":
         sys.exit(demo(gw, args.seconds, args.price, args.step, args.title, not args.no_pay, args.walk_away))
-    sys.exit(console(gw, Relay(args.site) if args.site else None, not args.no_pay))
+    sys.exit(console(gw, Relay(args.site) if args.site else None, not args.no_pay, args.service))
 
 
 if __name__ == "__main__":

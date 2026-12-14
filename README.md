@@ -207,6 +207,9 @@ tools/.venv/bin/python tools/contract_test.py     # contract on a local chain: 2
 # a live auction with payment: gateway on USB, both TAGs switched on
 tools/.venv/bin/python tools/auctioneer.py demo --seconds 60
 
+# keep the laptop connected to the website's dashboard (macOS, once; see tools/README.md)
+tools/auctioneer-service.sh install
+
 # the website, on http://localhost:3000
 cd web && npm ci && npm run dev
 ```
