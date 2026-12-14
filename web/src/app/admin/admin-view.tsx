@@ -236,7 +236,7 @@ function Dashboard({ store }: { store: Session["store"] }) {
 
       {/* the room and the numbers, one strip */}
       <Panel className="grid grid-cols-2 divide-line sm:grid-cols-3 lg:grid-cols-6 lg:divide-x">
-        <Cell term="Laptop" title={connected ? undefined : "Run tools/auctioneer.py with --site <this site>"}>
+        <Cell term="Laptop" title={connected ? undefined : "The laptop is off, asleep or its BaoBid service is stopped (tools/auctioneer-service.sh status)"}>
           <Dot tone={connected ? "live" : "halt"} />
           {connected ? "Connected" : "Offline"}
         </Cell>

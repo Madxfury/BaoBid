@@ -37,6 +37,9 @@ jobs:
       - name: Every tool byte-compiles
         run: python -m compileall -q tools
 
+      - name: Auctioneer console as a background service
+        run: python tools/service_test.py
+
       - name: Screen code (TAG and gateway share gfx.c; previews build)
         run: |
           tools/check_gfx_copy.sh
