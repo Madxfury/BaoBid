@@ -7,8 +7,31 @@ python3 -m venv tools/.venv
 tools/.venv/bin/pip install -r tools/requirements.txt
 ```
 
+## Run the auctioneer as a service (no terminal before each auction)
+
+On the Mac the gateway is plugged into, once:
+
+```bash
+tools/auctioneer-service.sh install
+```
+
+From then on the console runs in the background: it starts at login, restarts if it ever stops, finds the gateway whenever it is plugged in, and keeps [`/admin`](https://baobid.vercel.app/admin) and [`/live`](https://baobid.vercel.app/live) connected. To run an auction, switch on the gateway and the TAGs and use **Add and start lot** on the dashboard, from the laptop or a phone.
+
+| Command | What it does |
+| --- | --- |
+| `status` | running? and the last log lines (`~/.baobid/auctioneer.log`) |
+| `logs` | follow the log |
+| `stop` / `start` / `restart` | `stop` frees the gateway's USB port for `demo`, `claim` or `selftest`; it starts again at the next login or with `start` |
+| `run` | stop the service and open the console in this terminal, to type commands |
+| `install` | again after changing the tools: it runs a copy in `~/.baobid/service` (macOS keeps background services out of Desktop, Documents and Downloads) |
+| `uninstall` | remove it; the operator key and logs in `~/.baobid` stay |
+
+It needs the operator key in `~/.baobid/deployer.json`: the site accepts only the laptop that signs with the contract's operator key. `BAOBID_SITE` points it at another deployment.
+
 | Tool | Needs | What it does |
 | --- | --- | --- |
+| `auctioneer-service.sh` | macOS | runs `auctioneer.py console --service --site …` under launchd (above) |
+| `service_test.py` | nothing | the console keeps running with no terminal, and the launchd file is right |
 | `auctioneer.py` | gateway on USB | auction console; `selftest` (21 checks, no presses); `demo`: one live lot, then the hammer on Sepolia and the winner pays from its TAG (`--walk-away`: the runner-up pays instead) |
 | `settle.py` | Sepolia | the settlement steps used by `auctioneer.py`; `paytest`: one TAG over its XIAO's USB, win a lot and pay for it |
 | `chain.py` | Sepolia | `status`, `deploy`, `register`, `fund`, `seller`, `window` for BaoBidAuction, from the deployer wallet in `~/.baobid/deployer.json` |

@@ -1,4 +1,4 @@
-"""The auctioneer console with no terminal (--service): no hardware, no network.
+"""The auctioneer console as a background service: no hardware, no network.
 
   python tools/service_test.py
 
@@ -47,6 +47,23 @@ check("--service says it runs as a service", "running as a background service" i
 alive, out = run(["--service", "--site", "https://baobid.example"], 4)
 check("--service with a public site and no key file keeps running", alive, out)
 check("... and says the operator key is missing", "deployer.json" in out, out)
+
+import plistlib
+site = "https://baobid.example/a?b=1&c=<2>"
+xmlout = subprocess.run(["bash", os.path.join(TOOLS, "auctioneer-service.sh"), "plist"], capture_output=True, text=True,
+                        env={**os.environ, "HOME": "/Users/ann", "BAOBID_SITE": site, "BAOBID_RPC": "https://rpc.example/x&y"})
+try:
+    pl = plistlib.loads(xmlout.stdout.encode())
+except Exception as e:
+    pl = {}
+    xmlout = subprocess.CompletedProcess([], 1, f"{e}\n{xmlout.stdout}{xmlout.stderr}")
+args = pl.get("ProgramArguments", [])
+check("the launchd service file parses", bool(pl), getattr(xmlout, "stdout", ""))
+check("... runs the copied console with --service for the site (special characters kept)",
+      args[2:] == ["/Users/ann/.baobid/service/tools/auctioneer.py", "console", "--service", "--site", site], str(args))
+check("... starts at login, restarts if it stops, logs to ~/.baobid",
+      pl.get("RunAtLoad") is True and pl.get("KeepAlive") is True and pl.get("StandardOutPath") == "/Users/ann/.baobid/auctioneer.log", str(pl))
+check("... passes BAOBID_RPC on", pl.get("EnvironmentVariables", {}).get("BAOBID_RPC") == "https://rpc.example/x&y", str(pl))
 
 print(f"\n{'all passed' if not failures else f'{failures} failed'}")
 sys.exit(1 if failures else 0)

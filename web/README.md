@@ -72,6 +72,10 @@ Import the repository and set **Root Directory** to `web`. For tap-to-claim, the
 create a Neon database (free plan) in the project's **Storage** tab and connect it to the project, which sets
 `DATABASE_URL`. Set `ADMIN_PASSWORD` for `/admin` (without it the dashboard stays shut), then redeploy.
 
+The dashboard reaches the gateway through the auctioneer's laptop. On that Mac, run
+`tools/auctioneer-service.sh install` once: the console then runs in the background, starts at login and keeps
+`/admin` and `/live` connected (see [`tools/README.md`](../tools/README.md)).
+
 ## Credits
 
 Built with Next.js, React, Tailwind CSS, viem, TanStack Query and the Neon serverless driver.
