@@ -28,7 +28,7 @@ const STATUSES: RequestStatus[] = ["sent", "signed", "declined", "busy", "failed
 /** { tag, id, status, detail?, claim?: { name, limit, nonce, sig }, nonce? (with "sent": the claim's nonce) } */
 export async function POST(req: Request) {
   if (!(await allowed(req))) return Response.json({ error: "unauthorized" }, { status: 401 });
-  const b = (await req.json()) as {
+  const b = (await req.json().catch(() => null)) as {
     tag: number;
     id: number;
     status: RequestStatus;
@@ -36,7 +36,9 @@ export async function POST(req: Request) {
     claim?: { name: string; limit: number; nonce: number; sig: string };
     nonce?: number | null;
   };
-  if (!isTag(b.tag) || !STATUSES.includes(b.status)) return Response.json({ error: "bad report" }, { status: 400 });
+  if (!b || typeof b !== "object" || !isTag(b.tag) || !STATUSES.includes(b.status)) {
+    return Response.json({ error: "bad report" }, { status: 400 });
+  }
   const r = await getRequest(b.tag);
   if (!r || r.id !== b.id) return Response.json({ error: "no such request" }, { status: 404 });
   if (b.status === "signed") {
@@ -53,7 +55,7 @@ export async function POST(req: Request) {
   }
   if (b.status === "sent" && Number.isSafeInteger(b.nonce) && (b.nonce as number) > 0) r.nonce = b.nonce as number;
   r.status = b.status;
-  r.detail = b.detail?.slice(0, 80);
+  r.detail = typeof b.detail === "string" ? b.detail.slice(0, 80) : undefined;
   if (b.status !== "sent") r.name = ""; // the TAG has answered: the name is not kept
   r.updatedMs = Date.now();
   await setRequest(r);
