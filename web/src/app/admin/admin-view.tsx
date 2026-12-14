@@ -4,7 +4,8 @@
 
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { buttonClass, Panel, Pill, Skeleton } from "@/components/ui";
 import { TagScreen } from "@/components/tag-screen";
 import { unitsToEth } from "@/lib/claims";
@@ -614,22 +615,43 @@ function IconButton({ label: name, onClick, danger, children }: { label: string;
   );
 }
 
-/** A panel that slides in from the right, over the dashboard. Escape or a click outside closes it. */
+/**
+ * A panel that slides in from the right, over the whole page. Escape or a click outside closes it.
+ *
+ * It is rendered into <body>: the page's <main> is its own stacking context (`isolate`), so a panel
+ * inside it could never rise above the sticky site header, whose capsule then covered its title.
+ */
 function Drawer({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
+  const panel = useRef<HTMLElement>(null);
+  const mounted = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
   useEffect(() => {
     if (!open) return;
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
+    // keep the dashboard behind from scrolling, and start the keyboard inside the panel
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    panel.current?.focus();
+    return () => {
+      window.removeEventListener("keydown", key);
+      document.body.style.overflow = overflow;
+    };
   }, [open, onClose]);
-  return (
+  if (!mounted) return null;
+  return createPortal(
     <div className={`fixed inset-0 z-50 ${open ? "" : "pointer-events-none"}`} aria-hidden={!open} inert={!open}>
       <div className={`absolute inset-0 bg-black/45 transition-opacity duration-200 ${open ? "opacity-100" : "opacity-0"}`} onClick={onClose} />
       <aside
+        ref={panel}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`absolute inset-y-0 right-0 flex w-full max-w-[27rem] flex-col border-l border-line bg-surface shadow-lift transition-transform duration-300 ease-out ${open ? "translate-x-0" : "translate-x-full"}`}
+        className={`absolute inset-y-0 right-0 flex w-full max-w-[27rem] flex-col border-l border-line bg-surface shadow-lift outline-none transition-transform duration-300 ease-out ${open ? "translate-x-0" : "translate-x-full"}`}
       >
         <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
           <h2 className="text-lg font-bold">{title}</h2>
@@ -639,7 +661,8 @@ function Drawer({ open, onClose, title, children }: { open: boolean; onClose: ()
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-5 py-4">{children}</div>
       </aside>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
