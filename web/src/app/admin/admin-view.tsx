@@ -4,9 +4,11 @@
 
 import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { buttonClass, Panel, Pill, Skeleton } from "@/components/ui";
 import { TagScreen } from "@/components/tag-screen";
+import { config } from "@/lib/config";
 import { unitsToEth } from "@/lib/claims";
 import {
   checkItem,
@@ -266,6 +268,8 @@ function Dashboard({ store }: { store: Session["store"] }) {
         </Cell>
       </Panel>
 
+      {live.data && !connected ? <OfflineHelp /> : null}
+
       {liveLot ? (
         <NowLive
           lot={liveLot}
@@ -302,7 +306,7 @@ function Dashboard({ store }: { store: Session["store"] }) {
             </button>
           </div>
         ) : (
-          <ul className="grid lg:grid-cols-2">
+          <ul className="grid grid-cols-1 lg:grid-cols-2">
             {catalogue.map((item) => (
               <CatalogueRow
                 key={item.id}
@@ -372,6 +376,81 @@ function Cell({ term, big, title, children }: { term: string; big?: boolean; tit
       <div className={`mt-1.5 flex items-baseline gap-2 truncate ${big ? "font-narrow tabular text-3xl font-extrabold leading-none" : "items-center text-base font-semibold"}`}>
         {children}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Shown only while the laptop is offline: how to bring it back, and how to set up a new
+ * auctioneer's Mac. The site reaches the gateway only through that laptop's BaoBid service
+ * (tools/auctioneer-service.sh). Nothing here is secret: the operator key is only named, never shown.
+ */
+function OfflineHelp() {
+  return (
+    <Panel className="mt-4 border-halt/40 px-6 py-5" aria-labelledby="offline-help">
+      <div>
+        <div className="min-w-0">
+          <h2 id="offline-help" className="flex items-center gap-2.5 text-lg font-bold">
+            <Dot tone="halt" />
+            The auctioneer&apos;s laptop is offline
+          </h2>
+          <p className="mt-1 text-ink-2">
+            Wake the laptop the gateway is plugged into, and slide the gateway ON. Its BaoBid service reconnects within a few
+            seconds, and this card goes away.
+          </p>
+          <p className="mt-4 text-sm font-semibold text-ink">Still offline? On that laptop, in the BaoBid folder:</p>
+          <Command text="tools/auctioneer-service.sh status" />
+          <Command text="tools/auctioneer-service.sh restart" />
+          <details className="group mt-4">
+            <summary className="cursor-pointer select-none text-sm font-semibold text-ink-2 hover:text-ink">
+              First time on this laptop? One-time setup (macOS)
+            </summary>
+            <ol className="mt-3 flex list-decimal flex-col gap-3 pl-5 text-sm text-ink-2 marker:text-ink-3">
+              <li>
+                Get the code and the laptop tools (Python 3.10 or newer):
+                <Command text={`git clone ${config.repo}.git ~/BaoBid && cd ~/BaoBid`} />
+                <Command text="python3 -m venv tools/.venv && tools/.venv/bin/pip install -r tools/requirements.txt" />
+              </li>
+              <li>
+                Copy the contract operator&apos;s key file from the current auctioneer&apos;s laptop to{" "}
+                <code className="font-mono text-ink">~/.baobid/deployer.json</code> on this one. Move it privately (a USB stick or
+                AirDrop), never by chat or email: this site only accepts the laptop that signs with that key.
+              </li>
+              <li>
+                Install the service. It then starts at every login and finds the gateway whenever it is plugged in:
+                <Command text="tools/auctioneer-service.sh install" />
+              </li>
+            </ol>
+          </details>
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
+/** One shell command, with a button that copies it. */
+function Command({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* no clipboard (an insecure page or a refused permission): the command can still be selected by hand */
+    }
+  }
+  return (
+    <div className="mt-2 flex items-center gap-2 rounded-lg border border-line bg-surface-2/60 py-1.5 pl-3 pr-1.5">
+      <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-[0.8125rem] text-ink">{text}</code>
+      <button
+        type="button"
+        onClick={copy}
+        className="shrink-0 rounded-md px-2.5 py-1 text-xs font-semibold text-ink-2 hover:bg-surface hover:text-ink"
+        aria-label={`Copy: ${text}`}
+      >
+        {copied ? "Copied" : "Copy"}
+      </button>
     </div>
   );
 }
@@ -498,9 +577,9 @@ function CatalogueRow({
   const live = item.lot?.status === "open";
   const again = item.lot && (item.lot.status === "unsold" || item.lot.status === "cancelled");
   return (
-    <li className={`flex items-center gap-5 border-b border-line px-6 py-4 lg:odd:border-r ${editing ? "bg-paddle-soft/60" : ""}`}>
-      <Thumb item={item} className="size-20" />
-      <div className="min-w-0 flex-1">
+    <li className={`flex flex-wrap items-center gap-x-5 gap-y-3 border-b border-line px-5 py-4 sm:px-6 lg:odd:border-r ${editing ? "bg-paddle-soft/60" : ""}`}>
+      <Thumb item={item} className="size-16 sm:size-20" />
+      <div className="min-w-0 flex-1 basis-48">
         <div className="truncate text-lg font-semibold leading-snug">{item.title}</div>
         <div className="tabular mt-0.5 flex flex-wrap gap-x-4 text-sm text-ink-2">
           <span>
@@ -522,25 +601,28 @@ function CatalogueRow({
           <div className="mt-1 text-sm text-ink-3">Lot {item.lot!.id} {item.lot!.status === "unsold" ? "had no bids" : "was called off"}: ready again</div>
         ) : null}
       </div>
-      {live ? (
-        <Pill tone="halt">Live · lot {item.lot!.id}</Pill>
-      ) : (
-        <button
-          onClick={onStart}
-          disabled={!!blockedWhy}
-          title={blockedWhy ?? "Open this item as the next lot on the gateway"}
-          className={buttonClass("paddle", "md")}
-        >
-          Start lot
-        </button>
-      )}
-      <div className="flex">
-        <IconButton label={`Edit ${item.title}`} onClick={onEdit}>
-          <path d="M4 13.5V16h2.5L15 7.5 12.5 5 4 13.5ZM11.5 6l2.5 2.5" />
-        </IconButton>
-        <IconButton label={`Delete ${item.title}`} onClick={onDelete} danger>
-          <path d="M5 6h10M8 6V4.5h4V6M6.5 6l.6 9.5h5.8l.6-9.5" />
-        </IconButton>
+      {/* on a narrow screen the actions take their own line, under the title */}
+      <div className="ml-auto flex shrink-0 items-center gap-3">
+        {live ? (
+          <Pill tone="halt">Live · lot {item.lot!.id}</Pill>
+        ) : (
+          <button
+            onClick={onStart}
+            disabled={!!blockedWhy}
+            title={blockedWhy ?? "Open this item as the next lot on the gateway"}
+            className={buttonClass("paddle", "md")}
+          >
+            Start lot
+          </button>
+        )}
+        <div className="flex">
+          <IconButton label={`Edit ${item.title}`} onClick={onEdit}>
+            <path d="M4 13.5V16h2.5L15 7.5 12.5 5 4 13.5ZM11.5 6l2.5 2.5" />
+          </IconButton>
+          <IconButton label={`Delete ${item.title}`} onClick={onDelete} danger>
+            <path d="M5 6h10M8 6V4.5h4V6M6.5 6l.6 9.5h5.8l.6-9.5" />
+          </IconButton>
+        </div>
       </div>
     </li>
   );
@@ -614,22 +696,43 @@ function IconButton({ label: name, onClick, danger, children }: { label: string;
   );
 }
 
-/** A panel that slides in from the right, over the dashboard. Escape or a click outside closes it. */
+/**
+ * A panel that slides in from the right, over the whole page. Escape or a click outside closes it.
+ *
+ * It is rendered into <body>: the page's <main> is its own stacking context (`isolate`), so a panel
+ * inside it could never rise above the sticky site header, whose capsule then covered its title.
+ */
 function Drawer({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
+  const panel = useRef<HTMLElement>(null);
+  const mounted = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
   useEffect(() => {
     if (!open) return;
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
+    // keep the dashboard behind from scrolling, and start the keyboard inside the panel
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    panel.current?.focus();
+    return () => {
+      window.removeEventListener("keydown", key);
+      document.body.style.overflow = overflow;
+    };
   }, [open, onClose]);
-  return (
+  if (!mounted) return null;
+  return createPortal(
     <div className={`fixed inset-0 z-50 ${open ? "" : "pointer-events-none"}`} aria-hidden={!open} inert={!open}>
       <div className={`absolute inset-0 bg-black/45 transition-opacity duration-200 ${open ? "opacity-100" : "opacity-0"}`} onClick={onClose} />
       <aside
+        ref={panel}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`absolute inset-y-0 right-0 flex w-full max-w-[27rem] flex-col border-l border-line bg-surface shadow-lift transition-transform duration-300 ease-out ${open ? "translate-x-0" : "translate-x-full"}`}
+        className={`absolute inset-y-0 right-0 flex w-full max-w-[27rem] flex-col border-l border-line bg-surface shadow-lift outline-none transition-transform duration-300 ease-out ${open ? "translate-x-0" : "translate-x-full"}`}
       >
         <div className="flex items-center justify-between border-b border-line px-5 py-3.5">
           <h2 className="text-lg font-bold">{title}</h2>
@@ -639,7 +742,8 @@ function Drawer({ open, onClose, title, children }: { open: boolean; onClose: ()
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-5 py-4">{children}</div>
       </aside>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

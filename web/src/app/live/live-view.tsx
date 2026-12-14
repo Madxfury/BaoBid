@@ -194,6 +194,27 @@ export function LiveView() {
 
 const SOUND_PREF = "baobid-sound";
 
+/*
+ * The sound on/off choice, remembered in this browser. Storage can be refused
+ * (some private windows, blocked site data), and then reading it throws: the
+ * room screen must keep working, so it just falls back to the default.
+ */
+function readPref(): string | null {
+  try {
+    return localStorage.getItem(SOUND_PREF);
+  } catch {
+    return null;
+  }
+}
+
+function writePref(v: "on" | "off") {
+  try {
+    localStorage.setItem(SOUND_PREF, v);
+  } catch {
+    /* not remembered: the choice still applies until the page reloads */
+  }
+}
+
 /**
  * Sound is on unless the viewer muted it (remembered in this browser), or the
  * viewer is on a phone, where it starts off. It starts straight away when the browser allows, otherwise on the first click
@@ -238,7 +259,7 @@ function useSoundSwitch() {
   const sound = pref === true;
 
   useEffect(() => {
-    const saved = localStorage.getItem(SOUND_PREF);
+    const saved = readPref();
     const phone = window.matchMedia("(hover: none) and (pointer: coarse)").matches;
     queueMicrotask(() => setPref(saved === "on" ? true : saved === "off" ? false : !phone));
   }, []);
@@ -267,7 +288,7 @@ function useSoundSwitch() {
       return;
     }
     const next = !sound;
-    localStorage.setItem(SOUND_PREF, next ? "on" : "off");
+    writePref(next ? "on" : "off");
     setPref(next);
     if (next) setReady(await unlockSound());
   };
