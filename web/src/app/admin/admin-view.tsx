@@ -306,7 +306,7 @@ function Dashboard({ store }: { store: Session["store"] }) {
             </button>
           </div>
         ) : (
-          <ul className="grid lg:grid-cols-2">
+          <ul className="grid grid-cols-1 lg:grid-cols-2">
             {catalogue.map((item) => (
               <CatalogueRow
                 key={item.id}
@@ -577,9 +577,9 @@ function CatalogueRow({
   const live = item.lot?.status === "open";
   const again = item.lot && (item.lot.status === "unsold" || item.lot.status === "cancelled");
   return (
-    <li className={`flex items-center gap-5 border-b border-line px-6 py-4 lg:odd:border-r ${editing ? "bg-paddle-soft/60" : ""}`}>
-      <Thumb item={item} className="size-20" />
-      <div className="min-w-0 flex-1">
+    <li className={`flex flex-wrap items-center gap-x-5 gap-y-3 border-b border-line px-5 py-4 sm:px-6 lg:odd:border-r ${editing ? "bg-paddle-soft/60" : ""}`}>
+      <Thumb item={item} className="size-16 sm:size-20" />
+      <div className="min-w-0 flex-1 basis-48">
         <div className="truncate text-lg font-semibold leading-snug">{item.title}</div>
         <div className="tabular mt-0.5 flex flex-wrap gap-x-4 text-sm text-ink-2">
           <span>
@@ -601,25 +601,28 @@ function CatalogueRow({
           <div className="mt-1 text-sm text-ink-3">Lot {item.lot!.id} {item.lot!.status === "unsold" ? "had no bids" : "was called off"}: ready again</div>
         ) : null}
       </div>
-      {live ? (
-        <Pill tone="halt">Live · lot {item.lot!.id}</Pill>
-      ) : (
-        <button
-          onClick={onStart}
-          disabled={!!blockedWhy}
-          title={blockedWhy ?? "Open this item as the next lot on the gateway"}
-          className={buttonClass("paddle", "md")}
-        >
-          Start lot
-        </button>
-      )}
-      <div className="flex">
-        <IconButton label={`Edit ${item.title}`} onClick={onEdit}>
-          <path d="M4 13.5V16h2.5L15 7.5 12.5 5 4 13.5ZM11.5 6l2.5 2.5" />
-        </IconButton>
-        <IconButton label={`Delete ${item.title}`} onClick={onDelete} danger>
-          <path d="M5 6h10M8 6V4.5h4V6M6.5 6l.6 9.5h5.8l.6-9.5" />
-        </IconButton>
+      {/* on a narrow screen the actions take their own line, under the title */}
+      <div className="ml-auto flex shrink-0 items-center gap-3">
+        {live ? (
+          <Pill tone="halt">Live · lot {item.lot!.id}</Pill>
+        ) : (
+          <button
+            onClick={onStart}
+            disabled={!!blockedWhy}
+            title={blockedWhy ?? "Open this item as the next lot on the gateway"}
+            className={buttonClass("paddle", "md")}
+          >
+            Start lot
+          </button>
+        )}
+        <div className="flex">
+          <IconButton label={`Edit ${item.title}`} onClick={onEdit}>
+            <path d="M4 13.5V16h2.5L15 7.5 12.5 5 4 13.5ZM11.5 6l2.5 2.5" />
+          </IconButton>
+          <IconButton label={`Delete ${item.title}`} onClick={onDelete} danger>
+            <path d="M5 6h10M8 6V4.5h4V6M6.5 6l.6 9.5h5.8l.6-9.5" />
+          </IconButton>
+        </div>
       </div>
     </li>
   );
