@@ -458,6 +458,9 @@ def open_from_site(gw, relay, req):
     title = re.sub(r"[^\x20-\x7e]", "?", req["title"])[:42]
     print(f"website: open \"{title}\" at {req['startPrice']}, step {req['step']}, {req['seconds']} s")
     relay.report_open(req, "sent")
+    for n in (1, 2):   # know every ready TAG's wallet before the lot, while the gateway is idle
+        if gw.tag_state(n) == "ready" and not wallet_of(gw, n, timeout=3):
+            print(f"website: TAG {n} did not give its wallet yet; a lot it wins may not settle")
     push_caps(gw)      # the gateway may have restarted since the last limits
     start = len(gw.lines)
     gw.send(f"open {req['startPrice']} {req['step']} {req['seconds']} {title}")
@@ -680,7 +683,9 @@ def warm_up():
     threading.Thread(target=run, daemon=True).start()
 
 
-NO_WALLET = set()   # TAGs whose ADDR did not come back in time: asked again at the next SOLD lot
+WALLET_RETRY = {}   # TAG number -> when to ask again for a wallet that did not come back in time
+WALLET_RETRY_S = 15
+_now = time.time    # (a test stands in its own clock)
 CAPS = {}           # TAG number -> most its wallet can pay, in units (balance less the payment's gas)
 
 
@@ -715,11 +720,16 @@ def cap_keeper(gw):
 
 
 def learn_wallets(gw):
-    """Ask each READY TAG once for its wallet (from the console's own loop)."""
+    """Ask each READY TAG for its wallet (from the console's own loop). A TAG that does
+    not answer in time (say its Bluetooth link dropped just then) is asked again every
+    WALLET_RETRY_S seconds: without its wallet, a lot it wins cannot be settled on chain."""
     for n in (1, 2):
-        if n not in WALLETS and n not in NO_WALLET and gw.tag_state(n) == "ready":
-            if not wallet_of(gw, n, timeout=2):
-                NO_WALLET.add(n)
+        if n in WALLETS or gw.tag_state(n) != "ready" or _now() < WALLET_RETRY.get(n, 0):
+            continue
+        if wallet_of(gw, n, timeout=2):
+            WALLET_RETRY.pop(n, None)
+        else:
+            WALLET_RETRY[n] = _now() + WALLET_RETRY_S
 
 
 def wallet_of(gw, n, timeout=3):
@@ -788,7 +798,7 @@ def _settle(gw, lot, start, title, walk_away, say, give_up):
         if r and int(r.group(1)) != winner and (runner is None or int(r.group(2)) > runner[1]):
             runner = (int(r.group(1)), int(r.group(2)))
 
-    wallet = wallet_of(gw, winner)
+    wallet = wallet_of(gw, winner, timeout=8)   # the TAG may still be busy with the hammer
     if not wallet:
         return give_up("not settled", f"Lot {lot} was not settled on chain.")
     sig = bid_sig(winner, price)
