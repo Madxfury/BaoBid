@@ -1,4 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import * as kv from "./kv";
 
 /*
  * Sign-in for the admin dashboard. Bidders never sign in: bidding is
@@ -68,3 +69,32 @@ export function sessionCookie(): string {
 export const clearedCookie = () => `${COOKIE}=; Max-Age=0; ${attrs()}`;
 
 export const unauthorized = () => Response.json({ error: "Sign in again." }, { status: 401, headers: { "Cache-Control": "no-store" } });
+
+/*
+ * Sign-in throttling. The 800 ms pause after a wrong password slows one
+ * guesser, but not many guesses sent at once. So each address gets
+ * FAIL_MAX wrong passwords per FAIL_WINDOW_MS (counted in the shared store,
+ * across all of the site's servers); after that, sign-in from it answers 429
+ * until the window has passed. Only a hash of the address is stored. A right
+ * password clears the count.
+ */
+const FAIL_MAX = 10;
+export const FAIL_WINDOW_MS = 15 * 60 * 1000;
+
+function failKey(req: Request): string {
+  // on Vercel, x-forwarded-for is set by the platform; its first entry is the visitor
+  const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || req.headers.get("x-real-ip") || "unknown";
+  return `baobid:signin-fails:${createHash("sha256").update(`baobid ${ip}`).digest("hex").slice(0, 32)}`;
+}
+
+export async function signInBlocked(req: Request): Promise<boolean> {
+  return ((await kv.get<number>(failKey(req))) ?? 0) >= FAIL_MAX;
+}
+
+export async function noteFailedSignIn(req: Request): Promise<void> {
+  await kv.update<number>(failKey(req), (n) => (n ?? 0) + 1, FAIL_WINDOW_MS);
+}
+
+export async function clearFailedSignIns(req: Request): Promise<void> {
+  await kv.del(failKey(req));
+}
