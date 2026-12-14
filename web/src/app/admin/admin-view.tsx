@@ -8,6 +8,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type
 import { createPortal } from "react-dom";
 import { buttonClass, Panel, Pill, Skeleton } from "@/components/ui";
 import { TagScreen } from "@/components/tag-screen";
+import { config } from "@/lib/config";
 import { unitsToEth } from "@/lib/claims";
 import {
   checkItem,
@@ -267,6 +268,8 @@ function Dashboard({ store }: { store: Session["store"] }) {
         </Cell>
       </Panel>
 
+      {live.data && !connected ? <OfflineHelp /> : null}
+
       {liveLot ? (
         <NowLive
           lot={liveLot}
@@ -373,6 +376,81 @@ function Cell({ term, big, title, children }: { term: string; big?: boolean; tit
       <div className={`mt-1.5 flex items-baseline gap-2 truncate ${big ? "font-narrow tabular text-3xl font-extrabold leading-none" : "items-center text-base font-semibold"}`}>
         {children}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Shown only while the laptop is offline: how to bring it back, and how to set up a new
+ * auctioneer's Mac. The site reaches the gateway only through that laptop's BaoBid service
+ * (tools/auctioneer-service.sh). Nothing here is secret: the operator key is only named, never shown.
+ */
+function OfflineHelp() {
+  return (
+    <Panel className="mt-4 border-halt/40 px-6 py-5" aria-labelledby="offline-help">
+      <div>
+        <div className="min-w-0">
+          <h2 id="offline-help" className="flex items-center gap-2.5 text-lg font-bold">
+            <Dot tone="halt" />
+            The auctioneer&apos;s laptop is offline
+          </h2>
+          <p className="mt-1 text-ink-2">
+            Wake the laptop the gateway is plugged into, and slide the gateway ON. Its BaoBid service reconnects within a few
+            seconds, and this card goes away.
+          </p>
+          <p className="mt-4 text-sm font-semibold text-ink">Still offline? On that laptop, in the BaoBid folder:</p>
+          <Command text="tools/auctioneer-service.sh status" />
+          <Command text="tools/auctioneer-service.sh restart" />
+          <details className="group mt-4">
+            <summary className="cursor-pointer select-none text-sm font-semibold text-ink-2 hover:text-ink">
+              First time on this laptop? One-time setup (macOS)
+            </summary>
+            <ol className="mt-3 flex list-decimal flex-col gap-3 pl-5 text-sm text-ink-2 marker:text-ink-3">
+              <li>
+                Get the code and the laptop tools (Python 3.10 or newer):
+                <Command text={`git clone ${config.repo}.git ~/BaoBid && cd ~/BaoBid`} />
+                <Command text="python3 -m venv tools/.venv && tools/.venv/bin/pip install -r tools/requirements.txt" />
+              </li>
+              <li>
+                Copy the contract operator&apos;s key file from the current auctioneer&apos;s laptop to{" "}
+                <code className="font-mono text-ink">~/.baobid/deployer.json</code> on this one. Move it privately (a USB stick or
+                AirDrop), never by chat or email: this site only accepts the laptop that signs with that key.
+              </li>
+              <li>
+                Install the service. It then starts at every login and finds the gateway whenever it is plugged in:
+                <Command text="tools/auctioneer-service.sh install" />
+              </li>
+            </ol>
+          </details>
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
+/** One shell command, with a button that copies it. */
+function Command({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* no clipboard (an insecure page or a refused permission): the command can still be selected by hand */
+    }
+  }
+  return (
+    <div className="mt-2 flex items-center gap-2 rounded-lg border border-line bg-surface-2/60 py-1.5 pl-3 pr-1.5">
+      <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-[0.8125rem] text-ink">{text}</code>
+      <button
+        type="button"
+        onClick={copy}
+        className="shrink-0 rounded-md px-2.5 py-1 text-xs font-semibold text-ink-2 hover:bg-surface hover:text-ink"
+        aria-label={`Copy: ${text}`}
+      >
+        {copied ? "Copied" : "Copy"}
+      </button>
     </div>
   );
 }
