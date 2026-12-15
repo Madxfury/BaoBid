@@ -8,7 +8,7 @@ The Dabao decides what a bid is. The XIAO and the gateway can tell it about a lo
 | --- | --- | --- |
 | `dabao/` | Dabao (Baochip-1x) | [Dabao C SDK](https://github.com/armstrongsubero/dabao-sdk) (`$DABAO_SDK` below) |
 | `dabao/eth/` | Dabao | the wallet: Keccak-256, EIP-712 bid digest, EIP-1559 payment hash, ERC-8213 calldata digest (`ethcore.c`, pure C), Keccak-f on the hash engine (`keccak_hw.c`), key storage and signing (`wallet.c`) |
-| `dabao/mside/`, `dabao/bao_mmu_app.h` | the MMU vault: machine-mode services for the key, the owner record and the hash engine (BAO_MMU build only; see [sdk](sdk)) |
+| `dabao/mside/`, `dabao/bao_mmu_app.h` | Dabao | the MMU vault: machine-mode services for the key, the owner record and the hash engine (BAO_MMU build only; see [sdk](sdk)) |
 | `dabao/bio/` | Dabao | the BIO core program that counts BID presses as a second witness (`bio_btn.c`) |
 | `xiao/tag_xiao/` | XIAO ESP32-C3 | arduino-cli or Arduino IDE, board XIAO_ESP32C3, USB CDC On Boot enabled |
 | `xiao/tag_link_test/` | XIAO ESP32-C3 | step 1 link test (echo check) |
@@ -16,7 +16,7 @@ The Dabao decides what a bid is. The XIAO and the gateway can tell it about a lo
 | `../tools/ble_gateway_test.py` | Mac | Python 3 + bleak; checks the TAG's Bluetooth link (run it in Terminal so macOS grants Bluetooth) |
 | `../tools/wallet_check.py` | Mac | the TAG's address and a signed bid, checked with eth-account |
 | `../tools/settle.py paytest` | Mac | one TAG over USB: win a lot, then pay for it on Sepolia from the TAG's wallet |
-| `../tools/test_ethcore.py` | Mac / CI | `dabao/eth/ethcore.c` compiled on the host and checked against eth-account (581 checks) |
+| `../tools/test_ethcore.py` | Mac / CI | `dabao/eth/ethcore.c` compiled on the host and checked against eth-account (641 checks) |
 
 The same firmware runs on both TAGs. The XIAO looks up its own MAC and tells the Dabao its name:
 
