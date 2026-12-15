@@ -6,15 +6,11 @@ import { isOperator } from "@/lib/operator-auth";
 
 const noStore = { "Cache-Control": "no-store" };
 
-/*
- * Every viewer polls this twice a second. On Vercel the answer is kept at the
- * edge for one second, so however many people watch, this function and the
- * database run about once a second. Browsers themselves never cache it.
- * (Vercel-CDN-Cache-Control is read only by Vercel's CDN and not passed on.)
+/**
+ * The live auction, for the live screen and the admin. Anonymous: bids name only TAG 1 or TAG 2.
+ * Screens poll it four times a second while a lot is open and once a second otherwise. It is
+ * never cached, not even for a second at Vercel's edge, which could show a bid a second late.
  */
-const shared = { "Cache-Control": "no-store", "Vercel-CDN-Cache-Control": "max-age=1" };
-
-/** The live auction, for the live screen and the admin. Anonymous: bids name only TAG 1 or TAG 2. */
 export async function GET() {
   await connection(); // always run on request, never prerendered at build time
   const live = await getLive();
@@ -27,7 +23,7 @@ export async function GET() {
     nowMs: Date.now(),
     item: item ? { id: item.id, description: item.description, image: item.image } : null,
   };
-  return Response.json(body, { headers: shared });
+  return Response.json(body, { headers: noStore });
 }
 
 /** From the laptop: { sentMs, lines: [{ atMs, text }] }, gateway lines and notes as they happen. */
