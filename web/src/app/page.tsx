@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { DabaoCompare } from "@/components/dabao-compare";
 import { DabaoSection } from "@/components/dabao-flow";
 import { GatewayPhoto } from "@/components/gateway-photo";
@@ -5,6 +6,15 @@ import { TagPhoto } from "@/components/tag-photo";
 import { AnimatedGrid } from "@/components/ui/animated-grid";
 import { ButtonLink, Container } from "@/components/ui";
 import { RecentResults } from "./recent-results";
+
+const TAGLINE = "BaoBid: anonymous bidding with hardware-wallet TAGs";
+
+/** The home page's tab reads just "BaoBid"; links shared from it keep the full line. */
+export const metadata: Metadata = {
+  title: { absolute: "BaoBid" },
+  openGraph: { type: "website", siteName: "BaoBid", title: TAGLINE },
+  twitter: { card: "summary_large_image", title: TAGLINE },
+};
 
 const STEPS = [
   {

@@ -1,0 +1,10 @@
+# GitHub's language bar: count the code written for BaoBid, and name it right.
+# The TAG firmware's headers are C; the gateway's are C++ (Arduino).
+tag/**/*.h                linguist-language=C
+gateway/**/*.h            linguist-language=C++
+
+# Written by npm, not by hand.
+web/package-lock.json     linguist-generated=true
+
+# Screen recordings the website replays.
+web/public/screens/*.bin  binary
