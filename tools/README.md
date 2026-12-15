@@ -32,6 +32,9 @@ It needs the operator key in `~/.baobid/deployer.json`: the site accepts only th
 | --- | --- | --- |
 | `auctioneer-service.sh` | macOS | runs `auctioneer.py console --service --site …` under launchd (above) |
 | `service_test.py` | nothing | the console keeps running with no terminal, and the launchd file is right |
+| `wallet_learning_test.py` | nothing | a TAG that misses the wallet question is asked again (every 15 s, and before each lot), so every sold lot can settle |
+| `claim_after_lot_test.py` | nothing | a claim or release from a TAG's NFC page after a sold lot: the console clears the screens first, so the TAG takes it; it waits, with a reason for the page, while a lot is open or the TAG is off |
+| `relay_keepalive_test.py` | nothing | the console keeps one connection open to the website, so each bid reaches the live screen without a new TLS handshake |
 | `auctioneer.py` | gateway on USB | auction console; `selftest` (21 checks, no presses); `demo`: one live lot, then the hammer on Sepolia and the winner pays from its TAG (`--walk-away`: the runner-up pays instead) |
 | `settle.py` | Sepolia | the settlement steps used by `auctioneer.py`; `paytest`: one TAG over its XIAO's USB, win a lot and pay for it |
 | `chain.py` | Sepolia | `status`, `deploy`, `register`, `fund`, `seller`, `window` for BaoBidAuction, from the deployer wallet in `~/.baobid/deployer.json` |
