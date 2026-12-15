@@ -44,6 +44,9 @@ function load(c: AudioContext): Promise<void> {
  */
 export async function unlockSound(): Promise<boolean> {
   if (typeof window === "undefined") return false;
+  // Before the first click or key press the browser would refuse to start it (and say so in
+  // the console), so wait for one; userActivation is missing only in browsers that predate it.
+  if (!ctx && navigator.userActivation && !navigator.userActivation.hasBeenActive) return false;
   if (!ctx) {
     ctx = new AudioContext();
     out = ctx.createGain();
