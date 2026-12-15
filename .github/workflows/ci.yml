@@ -43,6 +43,12 @@ jobs:
       - name: Auctioneer learns each TAG's wallet, retrying a missed answer
         run: python tools/wallet_learning_test.py
 
+      - name: A claim from a TAG's NFC page reaches the TAG after a lot
+        run: python tools/claim_after_lot_test.py
+
+      - name: The relay keeps one connection open to the website
+        run: python tools/relay_keepalive_test.py
+
       - name: Screen code (TAG and gateway share gfx.c; previews build)
         run: |
           tools/check_gfx_copy.sh

@@ -40,6 +40,7 @@ are described in gateway/README.md.
 """
 
 import argparse
+import http.client
 import json
 import os
 import queue
@@ -47,7 +48,8 @@ import re
 import sys
 import threading
 import time
-import urllib.request
+import urllib.error
+import urllib.parse
 
 import serial
 
@@ -336,8 +338,12 @@ def save_claim(c):
 class Relay:
     """Claims made on the website: polled from <site>/api/relay, results posted back."""
 
-    def __init__(self, site):
+    def __init__(self, site, poll=True):
         self.site = site.rstrip("/")
+        url = urllib.parse.urlsplit(self.site)
+        self._https = url.scheme == "https"
+        self._host, self._port, self._base = url.hostname, url.port, url.path
+        self._local = threading.local()   # one kept-open connection per thread
         self.acct = None
         keyfile = os.path.expanduser("~/.baobid/deployer.json")
         if os.path.exists(keyfile) and not re.match(r"https?://(localhost|127\.0\.0\.1)", self.site):
@@ -346,7 +352,8 @@ class Relay:
         self.next_poll = 0
         self.warned = False
         self._got = queue.Queue()     # (pending, open) answers from the polling thread
-        threading.Thread(target=self._poller, daemon=True).start()
+        if poll:
+            threading.Thread(target=self._poller, daemon=True).start()
 
     def _poller(self):
         """Asks the website every 2 s from its own thread, so a slow answer never
@@ -374,12 +381,47 @@ class Relay:
         return f"BaoBid {ts}.0x{sig.removeprefix('0x')}"
 
     def call(self, method, body=None, path="/api/relay"):
-        req = urllib.request.Request(self.site + path, method=method,
-                                     data=json.dumps(body).encode() if body is not None else None,
-                                     headers={"Authorization": self.auth(), "Content-Type": "application/json",
-                                              "User-Agent": "baobid-auctioneer"})
-        with urllib.request.urlopen(req, timeout=8) as res:
-            return json.loads(res.read())
+        """One request on this thread's kept-open connection to the site. A new HTTPS
+        connection costs a TCP and a TLS handshake before the first byte, which every
+        bid used to pay on its way to the live screen; this pays it once per thread.
+        If the site has closed an idle connection, the request is sent again on a new
+        one: a closed connection means the site never read it."""
+        data = json.dumps(body).encode() if body is not None else None
+        headers = {"Authorization": self.auth(), "Content-Type": "application/json", "User-Agent": "baobid-auctioneer"}
+        for attempt in (1, 2):
+            conn, reused = self._conn()
+            try:
+                conn.request(method, self._base + path, body=data, headers=headers)
+                res = conn.getresponse()
+                raw = res.read()
+            except (http.client.RemoteDisconnected, ConnectionResetError, BrokenPipeError):
+                self._drop()
+                if reused and attempt == 1:
+                    continue
+                raise
+            except (OSError, http.client.HTTPException):
+                self._drop()
+                raise
+            if res.will_close:
+                self._drop()
+            if res.status >= 400:
+                raise urllib.error.HTTPError(self.site + path, res.status, res.reason, res.headers, None)
+            return json.loads(raw)
+
+    def _conn(self):
+        """(this thread's connection, whether it has been used before)"""
+        conn = getattr(self._local, "conn", None)
+        if conn is not None:
+            return conn, True
+        cls = http.client.HTTPSConnection if self._https else http.client.HTTPConnection
+        self._local.conn = cls(self._host, self._port, timeout=8)
+        return self._local.conn, False
+
+    def _drop(self):
+        conn = getattr(self._local, "conn", None)
+        self._local.conn = None
+        if conn is not None:
+            conn.close()
 
     def pending(self):
         """Claims for the TAGs, and a lot the dashboard wants opened (or None)."""
@@ -506,13 +548,21 @@ def relay_once(gw, relay, pay=True):
         open_from_site(gw, relay, open_req)
     for req in pending:
         if gw.tag_state(req["tag"]) != "ready":
-            # keep it waiting on the website until the TAG's link is up (the site gives up after 2 min)
+            # keep it waiting on the website until the TAG's link is up (the site gives up after 2 min),
+            # and tell the TAG's page why, so whoever tapped the sticker knows what to do
             if req["id"] not in _held:
                 _held.add(req["id"])
                 print(f"website: claim for TAG {req['tag']} waits until TAG {req['tag']} is READY")
+                why = (f"TAG {req['tag']} is not linked to the gateway yet: switch it on and keep it near"
+                       if gw.connected else "the gateway is not plugged in to the auction laptop")
+                relay.report(req, "waiting", detail=why)
             continue
         what = "claim" if req["name"] else "release"
         print(f"website: {what} for TAG {req['tag']}, limit {req['limit']} units")
+        if not clear_for_claim(gw, req["tag"]):
+            print(f"TAG {req['tag']}: a lot is under the hammer; the {what} can be made when it ends")
+            relay.report(req, "busy", detail="a lot is under the hammer: try again when it ends")
+            continue
         relay.report(req, "sent")
         out = claim(gw, req["tag"], req["name"] or None, str(req["limit"] / 1e6),
                     on_sent=lambda nonce: relay.report(req, "sent", nonce=nonce))
@@ -520,6 +570,35 @@ def relay_once(gw, relay, pay=True):
             relay.report(req, "signed", claim={k: out[k] for k in ("name", "limit", "nonce", "sig")})
         else:
             relay.report(req, "busy" if "busy" in out else "declined" if "BID" in out else "failed", detail=out)
+
+
+def _tag_screen(gw, tag):
+    """What TAG `tag` last said its screen shows: idle, open, pending, won or lost (None if unknown)."""
+    for _, text in reversed(gw.lines):
+        if text == "GW GONE":
+            return None
+        m = re.match(rf"^{tag}< (?:ST (\w+)|HB \d+ st=(\w+))", text)
+        if m:
+            return m.group(1) or m.group(2)
+    return None
+
+
+def clear_for_claim(gw, tag, timeout=3.0):
+    """Get TAG `tag` onto its waiting screen, the only one where it takes a claim
+    (anywhere else it answers "ERR claim busy"). After a lot the gateway keeps the
+    result on every TAG until the next lot opens, so ask it to clear the screens,
+    as the console's "idle" does. The gateway refuses while a lot is open: then the
+    claim has to wait, and this returns False. Asked even when the TAG already shows
+    its waiting screen, so the gateway's view of the lot agrees with it (it would
+    otherwise put the result back on the TAG in the middle of the claim)."""
+    gw.send("idle", show=False)
+    m = gw.wait_for(r"^GW (IDLE \d+|ERR lot \d+ is open.*)$", timeout)
+    if m and m.group(1).startswith("ERR"):
+        return False
+    end = time.time() + timeout     # the TAG reports its new screen in a moment
+    while _tag_screen(gw, tag) != "idle" and time.time() < end:
+        gw.poll()
+    return True
 
 
 def claim(gw, tag, name, limit_eth, on_sent=None):

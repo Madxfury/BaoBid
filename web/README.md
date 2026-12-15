@@ -14,7 +14,7 @@ relay (below).
 | `/tags` | TAG 1 and TAG 2: the wallet each Dabao made for itself, its balance and what it paid |
 | `/tags/[n]` | The page a TAG's NFC sticker opens: whether it is claimed (checked against the chip's signature) and its limit, never a name; wallet, balance, history, and the form to claim or release it |
 | `/contract` | Address, verification, live settings, functions and the EIP-712 type a TAG signs |
-| `/live` | The room's big screen: the open lot, countdown and bids as the gateway reports them (`/api/live`), then the hammer and payment on Sepolia |
+| `/live` | The room's big screen: the open lot, countdown and bids as the gateway reports them (`/api/live`, asked four times a second while a lot is open and never cached), then the hammer and payment on Sepolia |
 | `/docs` | Pin-to-pin wiring of the TAG and the gateway |
 | `/admin` | The auctioneer's dashboard, behind `ADMIN_PASSWORD`: items with photos, start a lot on the gateway, auction history |
 
@@ -56,6 +56,11 @@ The laptop sends `CLAIM` through the gateway, the TAG asks for a BID press and s
 the signature and posts it back. The relay accepts it only when that signature recovers to the TAG's wallet from the
 contract's `TagRegistered` event, so neither the laptop nor the database can invent an owner.
 
+A TAG takes a claim only on its waiting screen, and after a lot the gateway leaves the result on every TAG until the
+next lot. So the laptop first asks the gateway to clear the screens; the gateway refuses while a lot is open, and the
+TAG's page then says a lot is under the hammer. While a TAG is off or out of range, the laptop tells the page why the
+claim is waiting, and a claim that times out keeps that reason.
+
 Bidding is anonymous, so the name in a claim is only for the TAG's own screen. The site never shows it and never serves it:
 the public routes leave it out, and once the TAG has answered, the request's name is wiped and the owner record keeps only
 the limit, the nonce and the time. The page that sent a claim keeps the name in its own tab (`sessionStorage`) to show the
@@ -70,7 +75,8 @@ relay accepts `Bearer dev`.
 
 Import the repository and set **Root Directory** to `web`. For tap-to-claim, the live screen and the dashboard, also
 create a Neon database (free plan) in the project's **Storage** tab and connect it to the project, which sets
-`DATABASE_URL`. Set `ADMIN_PASSWORD` for `/admin` (without it the dashboard stays shut), then redeploy.
+`DATABASE_URL`. Set `ADMIN_PASSWORD` for `/admin` (without it the dashboard stays shut), then redeploy. For a public demo,
+`ADMIN_SHOW_PASSWORD=1` shows the password faintly in the sign-in box.
 
 The dashboard reaches the gateway through the auctioneer's laptop. On that Mac, run
 `tools/auctioneer-service.sh install` once: the console then runs in the background, starts at login and keeps

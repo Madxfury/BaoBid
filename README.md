@@ -75,7 +75,7 @@ Every screen below is rendered from the firmware's own drawing code (`tag/dabao/
 
 A TAG asks its holder to trust that it signs only what its screen shows, never above their limit, and never without a press. On a closed secure element that is the vendor's word. On the Baochip it can be checked: the boot chain can be audited from boot1, the TAG firmware builds byte for byte the same in CI, the PKE and hash engine that make every signature are published RTL, the key sits in on-chip RRAM with no external flash to probe, and IRIS can image the die. So the auctioneer does not have to trust the bidder's device and the bidder does not have to trust the auctioneer's: the chip's signature is the bid.
 
-BaoBid uses the PKE for all secp256k1 maths, the hash engine for HMAC-SHA256 nonces and for Keccak-256 (its SHA3 mode, self-tested at boot), the TRNG for the key, RRAM for the key, owner and limit, UDMA for the UART, a BIO core as a second witness of every BID press, and the MMU to keep the key in a machine-mode vault that the auction code cannot map. [How BaoBid uses the Baochip](docs/hardware.md) goes through each part, what we checked and what we don't claim.
+BaoBid uses the PKE for all secp256k1 maths, the hash engine for HMAC-SHA256 nonces and for Keccak-256 (its SHA3 mode, self-tested at boot), the TRNG for the key, RRAM for the key, owner and limit, UDMA for the UART, a BIO core as a second witness of every BID press, and the MMU to keep the key in a machine-mode vault that the auction code cannot map. [How BaoBid uses the Baochip](docs/hardware.md) goes through each part, what we checked and what we don't claim. The [home page](https://baobid.vercel.app/#compare) sets the TAG next to a paddle, a bidding app, a phone wallet and a hardware wallet, question by question, with where each answer comes from.
 
 ## How it fits together
 
@@ -143,14 +143,14 @@ If the winner does not pay within the contract's pay window (60 s), the laptop o
 
 | Page | What it shows |
 | --- | --- |
-| [`/`](https://baobid.vercel.app) | how a lot works, with the TAG and gateway screens replayed from their firmware, and one bid followed live through the Dabao: TRNG, MMU vault, hash engine, PKE and BIO core |
+| [`/`](https://baobid.vercel.app) | how a lot works, with the TAG and gateway screens replayed from their firmware, and one bid followed live through the Dabao: TRNG, MMU vault, hash engine, PKE and BIO core; then the TAG side by side with a paddle, a bidding app, a phone wallet and a hardware wallet |
 | [`/lots`](https://baobid.vercel.app/lots) | every lot closed on chain, its hammer, any runner-up offer and the payment, each linked to its transaction |
 | [`/tags`](https://baobid.vercel.app/tags) | the TAGs: the wallet each Dabao made for itself, its balance and what it paid |
-| [`/tags/1`](https://baobid.vercel.app/tags/1) | the page a TAG's NFC sticker opens: claim it with a name and a limit, which the chip signs on a BID press; the name never leaves the TAG's own screen |
-| [`/live`](https://baobid.vercel.app/live) | the room's big screen: the open lot, the countdown and the bids as they land, then the hammer and the payment on Sepolia |
+| [`/tags/1`](https://baobid.vercel.app/tags/1) | the page a TAG's NFC sticker opens: claim it with a name and a limit, which the chip signs on a BID press; the name never leaves the TAG's own screen. If the TAG is off or a lot is under the hammer, the page says so |
+| [`/live`](https://baobid.vercel.app/live) | the room's big screen: the open lot, the countdown and the bids as they land (asked four times a second while a lot is open), then the hammer and the payment on Sepolia |
 | [`/docs`](https://baobid.vercel.app/docs) | pin-to-pin wiring of the TAG and the gateway, with every wire, resistor and bus |
 | [`/contract`](https://baobid.vercel.app/contract) | the verified contract, its live settings, its functions and the EIP-712 type a TAG signs |
-| `/admin` | the auctioneer's dashboard (password): list items with photos, start a lot on the gateway, watch the auction history |
+| `/admin` | the auctioneer's dashboard (password): list items with photos, start a lot on the gateway, watch the auction history; if the laptop is offline, it shows the commands that reconnect it |
 
 More in [`web/README.md`](web/README.md).
 
@@ -203,6 +203,9 @@ python3 -m venv tools/.venv && tools/.venv/bin/pip install -r tools/requirements
 # tests that need no hardware (these also run in CI)
 tools/.venv/bin/python tools/test_ethcore.py      # TAG crypto vs eth-account: 641 checks
 tools/.venv/bin/python tools/contract_test.py     # contract on a local chain: 20 checks
+tools/.venv/bin/python tools/claim_after_lot_test.py    # a claim from a TAG's NFC page after a sold lot
+tools/.venv/bin/python tools/wallet_learning_test.py    # a TAG that misses the wallet question is asked again
+tools/.venv/bin/python tools/relay_keepalive_test.py    # one kept-open connection to the website
 
 # a live auction with payment: gateway on USB, both TAGs switched on
 tools/.venv/bin/python tools/auctioneer.py demo --seconds 60

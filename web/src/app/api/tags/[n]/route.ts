@@ -10,8 +10,10 @@ export async function GET(_req: Request, ctx: RouteContext<"/api/tags/[n]">) {
   if (!isTag(n)) return Response.json({ error: "no such TAG" }, { status: 404 });
   const [owner, request] = await Promise.all([getOwner(n), getRequest(n)]);
   if (request && (request.status === "waiting" || request.status === "sent") && Date.now() - request.createdMs > REQUEST_TTL_MS) {
+    // the laptop's reason for holding it (its TAG is off, say), else silence from the room
+    const held = request.status === "waiting" ? request.detail : undefined;
     request.status = "failed";
-    request.detail = "the auction room did not answer";
+    request.detail = held ?? "the auction room did not answer";
   }
   let pub: TagClaimState["request"] = null;
   if (request) {

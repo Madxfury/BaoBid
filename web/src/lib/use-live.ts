@@ -6,9 +6,8 @@ import { LAPTOP_TIMEOUT_MS, type LiveResponse } from "./live";
 
 /*
  * Server time minus this browser's time, so countdowns agree with the gateway.
- * The site's edge may hand out an answer up to a second old, which would make
- * the clock look behind, so keep the largest offset of the last few answers
- * (the freshest one) instead of the latest.
+ * A slow answer would make the clock look behind, so keep the largest offset
+ * of the last few answers (the fastest one) instead of the latest.
  */
 const offsets: number[] = [];
 function offsetFrom(nowMs: number): number {
@@ -24,9 +23,18 @@ async function loadLive(): Promise<LiveResponse & { offsetMs: number }> {
   return { ...body, offsetMs: offsetFrom(body.nowMs) };
 }
 
-/** The live auction, read four times a second. */
+/**
+ * The live auction: read every `intervalMs` while a lot is open, so a bid shows
+ * as soon as it lands, and once a second the rest of the time.
+ */
 export function useLive(intervalMs = 250) {
-  return useQuery({ queryKey: ["live"], queryFn: loadLive, refetchInterval: intervalMs, refetchIntervalInBackground: false, retry: 1 });
+  return useQuery({
+    queryKey: ["live"],
+    queryFn: loadLive,
+    refetchInterval: (q) => (q.state.data?.state.lot?.phase === "open" ? intervalMs : Math.max(intervalMs, 1000)),
+    refetchIntervalInBackground: false,
+    retry: 1,
+  });
 }
 
 /** A clock that ticks every `ms`, in server time. Null until mounted. */
