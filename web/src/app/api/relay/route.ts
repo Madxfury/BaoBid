@@ -23,9 +23,12 @@ export async function GET(req: Request) {
   return Response.json({ store: storeKind, pending, open }, { headers: { "Cache-Control": "no-store" } });
 }
 
-const STATUSES: RequestStatus[] = ["sent", "signed", "declined", "busy", "failed"];
+const STATUSES: RequestStatus[] = ["waiting", "sent", "signed", "declined", "busy", "failed"];
 
-/** { tag, id, status, detail?, claim?: { name, limit, nonce, sig }, nonce? (with "sent": the claim's nonce) } */
+/**
+ * { tag, id, status, detail?, claim?: { name, limit, nonce, sig }, nonce? (with "sent": the claim's nonce) }
+ * "waiting" with a detail says why the laptop is holding a claim (its TAG is off, say); it stays pending.
+ */
 export async function POST(req: Request) {
   if (!(await allowed(req))) return Response.json({ error: "unauthorized" }, { status: 401 });
   const b = (await req.json().catch(() => null)) as {
@@ -41,6 +44,7 @@ export async function POST(req: Request) {
   }
   const r = await getRequest(b.tag);
   if (!r || r.id !== b.id) return Response.json({ error: "no such request" }, { status: 404 });
+  if (b.status === "waiting" && r.status !== "waiting") return Response.json({ error: "already on its way" }, { status: 409 });
   if (b.status === "signed") {
     const c = b.claim;
     if (!c || c.name !== r.name || c.limit !== r.limit || !/^[0-9a-f]{128}$/.test(c.sig) || !Number.isInteger(c.nonce)) {
@@ -56,7 +60,7 @@ export async function POST(req: Request) {
   if (b.status === "sent" && Number.isSafeInteger(b.nonce) && (b.nonce as number) > 0) r.nonce = b.nonce as number;
   r.status = b.status;
   r.detail = typeof b.detail === "string" ? b.detail.slice(0, 80) : undefined;
-  if (b.status !== "sent") r.name = ""; // the TAG has answered: the name is not kept
+  if (b.status !== "sent" && b.status !== "waiting") r.name = ""; // the TAG has answered: the name is not kept
   r.updatedMs = Date.now();
   await setRequest(r);
   return Response.json(r);
