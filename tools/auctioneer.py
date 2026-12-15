@@ -40,6 +40,7 @@ are described in gateway/README.md.
 """
 
 import argparse
+import http.client
 import json
 import os
 import queue
@@ -47,7 +48,8 @@ import re
 import sys
 import threading
 import time
-import urllib.request
+import urllib.error
+import urllib.parse
 
 import serial
 
@@ -336,8 +338,12 @@ def save_claim(c):
 class Relay:
     """Claims made on the website: polled from <site>/api/relay, results posted back."""
 
-    def __init__(self, site):
+    def __init__(self, site, poll=True):
         self.site = site.rstrip("/")
+        url = urllib.parse.urlsplit(self.site)
+        self._https = url.scheme == "https"
+        self._host, self._port, self._base = url.hostname, url.port, url.path
+        self._local = threading.local()   # one kept-open connection per thread
         self.acct = None
         keyfile = os.path.expanduser("~/.baobid/deployer.json")
         if os.path.exists(keyfile) and not re.match(r"https?://(localhost|127\.0\.0\.1)", self.site):
@@ -346,7 +352,8 @@ class Relay:
         self.next_poll = 0
         self.warned = False
         self._got = queue.Queue()     # (pending, open) answers from the polling thread
-        threading.Thread(target=self._poller, daemon=True).start()
+        if poll:
+            threading.Thread(target=self._poller, daemon=True).start()
 
     def _poller(self):
         """Asks the website every 2 s from its own thread, so a slow answer never
@@ -374,12 +381,47 @@ class Relay:
         return f"BaoBid {ts}.0x{sig.removeprefix('0x')}"
 
     def call(self, method, body=None, path="/api/relay"):
-        req = urllib.request.Request(self.site + path, method=method,
-                                     data=json.dumps(body).encode() if body is not None else None,
-                                     headers={"Authorization": self.auth(), "Content-Type": "application/json",
-                                              "User-Agent": "baobid-auctioneer"})
-        with urllib.request.urlopen(req, timeout=8) as res:
-            return json.loads(res.read())
+        """One request on this thread's kept-open connection to the site. A new HTTPS
+        connection costs a TCP and a TLS handshake before the first byte, which every
+        bid used to pay on its way to the live screen; this pays it once per thread.
+        If the site has closed an idle connection, the request is sent again on a new
+        one: a closed connection means the site never read it."""
+        data = json.dumps(body).encode() if body is not None else None
+        headers = {"Authorization": self.auth(), "Content-Type": "application/json", "User-Agent": "baobid-auctioneer"}
+        for attempt in (1, 2):
+            conn, reused = self._conn()
+            try:
+                conn.request(method, self._base + path, body=data, headers=headers)
+                res = conn.getresponse()
+                raw = res.read()
+            except (http.client.RemoteDisconnected, ConnectionResetError, BrokenPipeError):
+                self._drop()
+                if reused and attempt == 1:
+                    continue
+                raise
+            except (OSError, http.client.HTTPException):
+                self._drop()
+                raise
+            if res.will_close:
+                self._drop()
+            if res.status >= 400:
+                raise urllib.error.HTTPError(self.site + path, res.status, res.reason, res.headers, None)
+            return json.loads(raw)
+
+    def _conn(self):
+        """(this thread's connection, whether it has been used before)"""
+        conn = getattr(self._local, "conn", None)
+        if conn is not None:
+            return conn, True
+        cls = http.client.HTTPSConnection if self._https else http.client.HTTPConnection
+        self._local.conn = cls(self._host, self._port, timeout=8)
+        return self._local.conn, False
+
+    def _drop(self):
+        conn = getattr(self._local, "conn", None)
+        self._local.conn = None
+        if conn is not None:
+            conn.close()
 
     def pending(self):
         """Claims for the TAGs, and a lot the dashboard wants opened (or None)."""
