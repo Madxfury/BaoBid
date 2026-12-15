@@ -1,3 +1,4 @@
+import { DabaoCompare } from "@/components/dabao-compare";
 import { DabaoSection } from "@/components/dabao-flow";
 import { GatewayPhoto } from "@/components/gateway-photo";
 import { TagPhoto } from "@/components/tag-photo";
@@ -24,13 +25,6 @@ const STEPS = [
     tag: 3,
     screen: "tag3-pay",
   },
-];
-
-const WITHOUT_DABAO = [
-  ["The key", "a file on the auctioneer's laptop", "made by the chip, kept in its vault, never leaves"],
-  ["A bid", "whatever the gateway says you bid", "only a press on the TAG, signed for that exact price"],
-  ["What you sign", "a number on someone else's screen", "the lot and price on the TAG's own screen"],
-  ["Paying", "the auctioneer collects and forwards", "the TAG pays the seller from its own wallet"],
 ];
 
 const ON_CHAIN = [
@@ -105,26 +99,10 @@ export default function Home() {
         <div className="mt-10">
           <DabaoSection />
         </div>
+      </Container>
 
-        <div className="mt-14">
-          <h3 className="text-2xl font-bold">Take the Dabao out, and BaoBid stops being BaoBid</h3>
-          <div className="mt-6 overflow-hidden rounded-panel border border-line">
-            <div className="hidden grid-cols-[10rem_1fr_1fr] bg-surface-2 text-xs font-semibold uppercase tracking-[0.14em] text-ink-3 md:grid">
-              <span className="px-5 py-3" />
-              <span className="px-5 py-3">Without the Dabao</span>
-              <span className="px-5 py-3 text-paddle">With the Dabao</span>
-            </div>
-            <dl className="divide-y divide-line">
-              {WITHOUT_DABAO.map(([what, without, withIt]) => (
-                <div key={what} className="grid gap-1 bg-surface px-5 py-4 md:grid-cols-[10rem_1fr_1fr] md:gap-0 md:px-0 md:py-0">
-                  <dt className="font-bold md:px-5 md:py-4">{what}</dt>
-                  <dd className="text-ink-3 line-through decoration-halt/60 md:px-5 md:py-4">{without}</dd>
-                  <dd className="text-ink md:border-l md:border-paddle/40 md:px-5 md:py-4">{withIt}</dd>
-                </div>
-              ))}
-            </dl>
-          </div>
-        </div>
+      <Container className="mt-24 sm:mt-32">
+        <DabaoCompare />
       </Container>
 
       <Container className="mt-24 sm:mt-32">
