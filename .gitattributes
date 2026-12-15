@@ -1,10 +1,20 @@
 # GitHub's language bar: count the code written for BaoBid, and name it right.
 # The TAG firmware's headers are C; the gateway's are C++ (Arduino).
-tag/**/*.h                linguist-language=C
-gateway/**/*.h            linguist-language=C++
+tag/**/*.h                      linguist-language=C
+gateway/**/*.h                  linguist-language=C++
+
+# The gateway's drawing code is a checked copy of the TAG's screen/gfx.c
+# (tools/check_gfx_copy.sh), so the bar counts it once, as the TAG's C.
+gateway/baobid_gateway/gfx.h    linguist-generated=true
+
+# The bar shows the code that runs the auction: the TAG and gateway firmware,
+# the contract, the laptop tools and the website's API. The website's pages
+# and styling are still in web/, they are just not counted.
+web/**                          linguist-detectable=false
+web/src/app/api/**              linguist-detectable=true
 
 # Written by npm, not by hand.
-web/package-lock.json     linguist-generated=true
+web/package-lock.json           linguist-generated=true
 
 # Screen recordings the website replays.
-web/public/screens/*.bin  binary
+web/public/screens/*.bin        binary
