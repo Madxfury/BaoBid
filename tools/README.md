@@ -39,13 +39,13 @@ It needs the operator key in `~/.baobid/deployer.json`: the site accepts only th
 | `settle.py` | Sepolia | the settlement steps used by `auctioneer.py`; `paytest`: one TAG over its XIAO's USB, win a lot and pay for it |
 | `chain.py` | Sepolia | `status`, `deploy`, `register`, `fund`, `seller`, `window` for BaoBidAuction, from the deployer wallet in `~/.baobid/deployer.json` |
 | `contract_test.py` | nothing | 20 tests of BaoBidAuction on a local chain (eth-tester): signatures, who may pay, exact amounts, runner-up |
-| `test_ethcore.py` | a C compiler | the TAG's `ethcore.c` compiled on the host and checked against eth-account: 581 checks |
+| `test_ethcore.py` | a C compiler | the TAG's `ethcore.c` compiled on the host and checked against eth-account: 641 checks |
 | `contract_build.py` | nothing | compiles the contract with solc 0.8.28; used by the others |
 | `wallet_check.py` | one TAG on USB | the TAG's address, and a signed bid recovered to it (one BID press) |
 | `fake_gateway.py` | one TAG on USB | stands in for the gateway: `selftest`, `demo`, `buttontest` |
 | `gateway_link_test.py` | gateway on USB | both TAGs' Bluetooth links through the gateway (15 checks) |
 | `ble_gateway_test.py` | Bluetooth | one TAG's Bluetooth link straight from the laptop (bleak) |
 
-`test_ethcore.py` and `contract_test.py` need no hardware and run on every push (`.github/workflows/ci.yml`).
+The tools that need nothing, and `test_ethcore.py`, run on every push (`.github/workflows/ci.yml`).
 
 Sepolia RPC: `https://ethereum-sepolia-rpc.publicnode.com` by default; set `BAOBID_RPC` to use another. A public endpoint can answer from a node a block behind, so `settle.py` retries a gas estimate that reverts right after its own transaction for up to 30 s.

@@ -1,5 +1,5 @@
 /**
- * The gateway's 5x7 font (gateway/baobid_gateway/font5x7.h), ASCII 32..126,
+ * The TAG and gateway screens' 5x7 font (tag/dabao/screen/gfx.c), ASCII 32..126,
  * five columns per glyph, bit 0 = top row.
  */
 export const FONT5X7 = new Uint8Array([
