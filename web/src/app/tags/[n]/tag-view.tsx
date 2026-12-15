@@ -143,7 +143,11 @@ function readMine(n: number): Mine | null {
 }
 
 const STEPS: { key: string; title: string; body: (r: PublicRequest, n: number, mine: string | null) => ReactNode }[] = [
-  { key: "waiting", title: "Sent to the auction room", body: () => "The laptop picks it up within a few seconds." },
+  {
+    key: "waiting",
+    title: "Sent to the auction room",
+    body: (r) => (r.detail ? `Waiting: ${r.detail}.` : "The laptop picks it up within a few seconds."),
+  },
   {
     key: "sent",
     title: "On the TAG's screen",
