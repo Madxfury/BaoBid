@@ -506,13 +506,21 @@ def relay_once(gw, relay, pay=True):
         open_from_site(gw, relay, open_req)
     for req in pending:
         if gw.tag_state(req["tag"]) != "ready":
-            # keep it waiting on the website until the TAG's link is up (the site gives up after 2 min)
+            # keep it waiting on the website until the TAG's link is up (the site gives up after 2 min),
+            # and tell the TAG's page why, so whoever tapped the sticker knows what to do
             if req["id"] not in _held:
                 _held.add(req["id"])
                 print(f"website: claim for TAG {req['tag']} waits until TAG {req['tag']} is READY")
+                why = (f"TAG {req['tag']} is not linked to the gateway yet: switch it on and keep it near"
+                       if gw.connected else "the gateway is not plugged in to the auction laptop")
+                relay.report(req, "waiting", detail=why)
             continue
         what = "claim" if req["name"] else "release"
         print(f"website: {what} for TAG {req['tag']}, limit {req['limit']} units")
+        if not clear_for_claim(gw, req["tag"]):
+            print(f"TAG {req['tag']}: a lot is under the hammer; the {what} can be made when it ends")
+            relay.report(req, "busy", detail="a lot is under the hammer: try again when it ends")
+            continue
         relay.report(req, "sent")
         out = claim(gw, req["tag"], req["name"] or None, str(req["limit"] / 1e6),
                     on_sent=lambda nonce: relay.report(req, "sent", nonce=nonce))
@@ -520,6 +528,35 @@ def relay_once(gw, relay, pay=True):
             relay.report(req, "signed", claim={k: out[k] for k in ("name", "limit", "nonce", "sig")})
         else:
             relay.report(req, "busy" if "busy" in out else "declined" if "BID" in out else "failed", detail=out)
+
+
+def _tag_screen(gw, tag):
+    """What TAG `tag` last said its screen shows: idle, open, pending, won or lost (None if unknown)."""
+    for _, text in reversed(gw.lines):
+        if text == "GW GONE":
+            return None
+        m = re.match(rf"^{tag}< (?:ST (\w+)|HB \d+ st=(\w+))", text)
+        if m:
+            return m.group(1) or m.group(2)
+    return None
+
+
+def clear_for_claim(gw, tag, timeout=3.0):
+    """Get TAG `tag` onto its waiting screen, the only one where it takes a claim
+    (anywhere else it answers "ERR claim busy"). After a lot the gateway keeps the
+    result on every TAG until the next lot opens, so ask it to clear the screens,
+    as the console's "idle" does. The gateway refuses while a lot is open: then the
+    claim has to wait, and this returns False. Asked even when the TAG already shows
+    its waiting screen, so the gateway's view of the lot agrees with it (it would
+    otherwise put the result back on the TAG in the middle of the claim)."""
+    gw.send("idle", show=False)
+    m = gw.wait_for(r"^GW (IDLE \d+|ERR lot \d+ is open.*)$", timeout)
+    if m and m.group(1).startswith("ERR"):
+        return False
+    end = time.time() + timeout     # the TAG reports its new screen in a moment
+    while _tag_screen(gw, tag) != "idle" and time.time() < end:
+        gw.poll()
+    return True
 
 
 def claim(gw, tag, name, limit_eth, on_sent=None):
