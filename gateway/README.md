@@ -22,7 +22,7 @@ python3 tag/dabao/preview/make_gifs.py ./gwpreview docs/screens --prefix=gateway
 
 ## Hardware
 
-Same box and wiring as the old Bid3 gateway:
+The box and its wiring, reused from the author's earlier Bid3 gateway:
 
 | Part | Pin |
 | --- | --- |
