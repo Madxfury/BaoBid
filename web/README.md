@@ -40,7 +40,7 @@ block on, in 45,000-block chunks, then reads each lot's `payBy` and each TAG's b
 contract address, deploy block and explorer links live in `src/lib/config.ts`.
 
 `src/lib/oled.ts` draws the gateway's 128x64 screen the way `gateway/baobid_gateway/oled.h` does, with the same 5x7 font
-(`src/lib/font5x7.ts`, ported from `font5x7.h`).
+(`src/lib/font5x7.ts`, the same table as `tag/dabao/screen/gfx.c`).
 
 ## Tap-to-claim relay
 

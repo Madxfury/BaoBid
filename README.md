@@ -18,7 +18,9 @@ and at the hammer pays for the lot from its own wallet on Ethereum Sepolia.
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License: MIT"></a>
 </p>
 
-<img src="web/src/app/opengraph-image.png" alt="Three BaoBid TAGs, their screens showing a live bid, a win and a payment" width="820">
+<p align="center">
+  <img src="web/src/app/opengraph-image.png" alt="Three BaoBid TAGs, their screens showing a live bid, a win and a payment" width="820">
+</p>
 
 <p align="center">
   <strong><a href="https://baobid.vercel.app">Website</a></strong>
@@ -31,8 +33,6 @@ and at the hammer pays for the lot from its own wallet on Ethereum Sepolia.
   &nbsp;·&nbsp;
   <strong><a href="https://baobid.vercel.app/contract">Contract</a></strong>
 </p>
-
-</div>
 
 ---
 
@@ -206,6 +206,7 @@ tools/.venv/bin/python tools/contract_test.py     # contract on a local chain: 2
 tools/.venv/bin/python tools/claim_after_lot_test.py    # a claim from a TAG's NFC page after a sold lot
 tools/.venv/bin/python tools/wallet_learning_test.py    # a TAG that misses the wallet question is asked again
 tools/.venv/bin/python tools/relay_keepalive_test.py    # one kept-open connection to the website
+tools/.venv/bin/python tools/service_test.py            # the console runs as a background service
 
 # a live auction with payment: gateway on USB, both TAGs switched on
 tools/.venv/bin/python tools/auctioneer.py demo --seconds 60
@@ -217,9 +218,9 @@ tools/auctioneer-service.sh install
 cd web && npm ci && npm run dev
 ```
 
-Firmware: [`tag/README.md`](tag/README.md) (Dabao SDK + arduino-cli) and [`gateway/README.md`](gateway/README.md). CI builds all four firmware images on every push and publishes the TAG's signed UF2 with its SHA-256.
+Firmware: [`tag/README.md`](tag/README.md) (Dabao SDK + arduino-cli) and [`gateway/README.md`](gateway/README.md). CI builds every firmware image on every push (the TAG, plain and with the MMU vault, the gateway and the XIAO relay) and publishes the TAG's signed UF2s with their SHA-256.
 
-The TAG build is reproducible: CI, using the pinned SDK and toolchain, produces the same UF2 byte for byte as the local build that was flashed onto both TAGs (SHA-256 `37ea4480…77fc5b4`).
+The TAG build is reproducible: built from the same commit with the pinned SDK and toolchain, firmware 13 (the MMU vault build) comes out byte for byte the same as CI's (SHA-256 `bd005aa7…5ca0c7f3`), checked on a separate machine.
 
 ## Hardware
 
